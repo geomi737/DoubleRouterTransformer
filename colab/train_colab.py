@@ -1014,6 +1014,11 @@ def train(args):
         del resume_state
         torch.cuda.empty_cache()
 
+    raw_model = model
+    if args.compile:
+        print("Compiling model with torch.compile(mode='default')...", flush=True)
+        model = torch.compile(model)
+
     grad_accum = args.batch_size // args.micro_batch_size
     warmup_steps = max(20, int(args.steps * 0.03))
     bias_freeze_step = int(args.steps * 0.88)
@@ -1063,7 +1068,7 @@ def train(args):
                 rem_h = ((args.steps - step) * tok_per_step) / max(tps, 1.0) / 3600.0
                 extra = ""
                 if cfg.arch == "double_router":
-                    ld = model.coarse_router.ema_load.cpu().numpy()
+                    ld = raw_model.coarse_router.ema_load.cpu().numpy()
                     extra = f" | alive={int((ld > 0.005).sum())}/{cfg.num_experts} load={ld.min():.3f}..{ld.max():.3f}"
                 print(
                     f"[{run_name}] step {step:5d}/{args.steps} ({step*tok_per_step/1e9:.3f}B tok) | "
@@ -1074,7 +1079,7 @@ def train(args):
                 running_n = 0
 
             if step % args.eval_every == 0 or step == args.steps:
-                val_ce, dom_avg, _ = evaluate_full(model, stream.val_seqs, stream.val_doms, device, batch_size=args.micro_batch_size)
+                val_ce, dom_avg, _ = evaluate_full(raw_model, stream.val_seqs, stream.val_doms, device, batch_size=args.micro_batch_size)
                 dom_str = " ".join(f"{stream.domains[d]}={dom_avg[d]:.3f}" for d in range(len(stream.domains)))
                 print(f"  >>> VAL step {step:5d} | val_ce={val_ce:.4f} (ppl={math.exp(val_ce):.2f}) | {dom_str}", flush=True)
                 history.append({
@@ -1091,7 +1096,7 @@ def train(args):
                     "cfg": asdict(cfg),
                     "step": step,
                     "docs_consumed": list(stream.docs_consumed),
-                    "model": model.state_dict(),
+                    "model": raw_model.state_dict(),
                     "optimizer": optimizer.state_dict(),
                     "history": history,
                 }, tmp_ckpt)
@@ -1100,7 +1105,7 @@ def train(args):
                     json.dump(history, f, indent=2)
                 print(f"  [Checkpoint saved -> {ckpt_path} @ step {step}]", flush=True)
 
-        save_post_analysis(model, stream, out_dir, run_name, history, device)
+        save_post_analysis(raw_model, stream, out_dir, run_name, history, device)
     finally:
         stream.close()
 
@@ -1122,6 +1127,7 @@ def main():
     p.add_argument("--val-per-domain", type=int, default=200)
     p.add_argument("--cross-domain-prob", type=float, default=0.10)
     p.add_argument("--grad-checkpoint", action="store_true")
+    p.add_argument("--compile", action="store_true")
     p.add_argument("--resume", action="store_true")
     p.add_argument("--sanity-only", action="store_true")
     p.add_argument("--offline-dummy", action="store_true")
