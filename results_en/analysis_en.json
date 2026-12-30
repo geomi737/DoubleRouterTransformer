@@ -1,0 +1,63 @@
+{
+  "models": {
+    "dense": {
+      "total_m": 12.78,
+      "active_m": 12.78,
+      "val_ce": 4.4099,
+      "val_ppl": 82.26,
+      "dom_ce": {
+        "wiki": 4.8696,
+        "fiction": 4.6391,
+        "medical": 4.6149,
+        "legal": 3.5161
+      },
+      "dom_ppl": {
+        "wiki": 130.27,
+        "fiction": 103.45,
+        "medical": 100.97,
+        "legal": 33.65
+      },
+      "uniq_exp": 0.0
+    },
+    "token_moe_e32": {
+      "total_m": 50.26,
+      "active_m": 12.85,
+      "val_ce": 4.2248,
+      "val_ppl": 68.36,
+      "dom_ce": {
+        "wiki": 4.6629,
+        "fiction": 4.4869,
+        "medical": 4.3993,
+        "legal": 3.3503
+      },
+      "dom_ppl": {
+        "wiki": 105.94,
+        "fiction": 88.84,
+        "medical": 81.39,
+        "legal": 28.51
+      },
+      "uniq_exp": 30.24
+    },
+    "double_router_v4": {
+      "total_m": 50.3,
+      "active_m": 12.88,
+      "val_ce": 4.359,
+      "val_ppl": 78.18,
+      "dom_ce": {
+        "wiki": 4.8353,
+        "fiction": 4.5854,
+        "medical": 4.567,
+        "legal": 3.4483
+      },
+      "dom_ppl": {
+        "wiki": 125.88,
+        "fiction": 98.04,
+        "medical": 96.25,
+        "legal": 31.45
+      },
+      "uniq_exp": 7.98
+    }
+  },
+  "gap_closed_pct": 27.5,
+  "purity": 0.556
+}

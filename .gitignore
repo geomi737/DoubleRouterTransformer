@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Large checkpoints & raw/tokenized datasets (reproducible via prepare_*.py)
+*.pt
+*.pth
+*.safetensors
+*.bin
+*.npy
+*.npz
+*.jsonl
+data/
+data_en/
+data_colab/
+checkpoints/
+
+# Jupyter / OS
+.ipynb_checkpoints/
+.DS_Store
+tmp/

@@ -1,0 +1,28 @@
+{
+  "lru_multi": {
+    "warm_miss_rate": 0.5666087962962963,
+    "warm_hit_rate": 0.43339120370370365,
+    "cold_miss_rate": 0.5706264467592592,
+    "cold_hit_rate": 0.4293735532407408
+  },
+  "lru_en": {
+    "warm_miss_rate": 0.5889916087962963,
+    "warm_hit_rate": 0.4110083912037037,
+    "cold_miss_rate": 0.592578125,
+    "cold_hit_rate": 0.40742187500000004
+  },
+  "ssd": {
+    "dr_load_s": 1.0021302189998096,
+    "dr_bw_mbs": 510.9116463038196,
+    "tm_1tok_s": 0.4965126160022919,
+    "tm_bw_mbs": 386.69712271543517
+  },
+  "ssd_e2e_tps": {
+    "Dense (small) fits in VRAM": 50.86,
+    "DoubleRouter v4 (loads 8/32 cols once, 0 SSD reads on decode)": 20.38,
+    "Token-MoE + LRU (8/32 VRAM cache, 43% real hit rate)": 3.07,
+    "Token-MoE (cold) (streams 3/32 experts every token)": 1.85
+  },
+  "speedup_vs_lru": 6.63,
+  "speedup_vs_cold": 11.02
+}

@@ -1,0 +1,202 @@
+{
+  "models": {
+    "dense": {
+      "total_params_m": 12.78,
+      "active_params_m": 12.78,
+      "val_ce": 4.5452,
+      "val_ppl": 94.18,
+      "dom_ce": {
+        "en": 4.9862,
+        "ru": 4.5843,
+        "code": 4.0215,
+        "math": 4.5887
+      },
+      "dom_ppl": {
+        "en": 146.38,
+        "ru": 97.94,
+        "code": 55.78,
+        "math": 98.37
+      },
+      "switch_ce": 4.705,
+      "switch_ppl": 110.5,
+      "avg_unique_experts_per_layer": 0.0
+    },
+    "token_moe": {
+      "total_params_m": 30.88,
+      "active_params_m": 12.82,
+      "val_ce": 4.3448,
+      "val_ppl": 77.08,
+      "dom_ce": {
+        "en": 4.8103,
+        "ru": 4.3805,
+        "code": 3.7859,
+        "math": 4.4027
+      },
+      "dom_ppl": {
+        "en": 122.77,
+        "ru": 79.88,
+        "code": 44.07,
+        "math": 81.67
+      },
+      "switch_ce": 4.5338,
+      "switch_ppl": 93.11,
+      "avg_unique_experts_per_layer": 14.46
+    },
+    "double_router": {
+      "total_params_m": 30.9,
+      "active_params_m": 12.83,
+      "val_ce": 4.5508,
+      "val_ppl": 94.71,
+      "dom_ce": {
+        "en": 5.0028,
+        "ru": 4.5295,
+        "code": 4.0663,
+        "math": 4.6047
+      },
+      "dom_ppl": {
+        "en": 148.82,
+        "ru": 92.71,
+        "code": 58.34,
+        "math": 99.95
+      },
+      "switch_ce": 4.7892,
+      "switch_ppl": 120.2,
+      "avg_unique_experts_per_layer": 4.0
+    }
+  },
+  "pruning": {
+    "en": {
+      "base_ce": 5.0028,
+      "base_ppl": 148.83,
+      "keep_8": {
+        "cols": [
+          8,
+          12,
+          1,
+          11,
+          14,
+          9,
+          10,
+          6
+        ],
+        "ce": 5.0013,
+        "ppl": 148.61,
+        "ppl_change_pct": -0.15
+      },
+      "keep_4": {
+        "cols": [
+          8,
+          12,
+          1,
+          11
+        ],
+        "ce": 4.9994,
+        "ppl": 148.32,
+        "ppl_change_pct": -0.34
+      }
+    },
+    "ru": {
+      "base_ce": 4.5295,
+      "base_ppl": 92.71,
+      "keep_8": {
+        "cols": [
+          10,
+          0,
+          5,
+          14,
+          12,
+          4,
+          11,
+          9
+        ],
+        "ce": 4.5279,
+        "ppl": 92.57,
+        "ppl_change_pct": -0.16
+      },
+      "keep_4": {
+        "cols": [
+          10,
+          0,
+          5,
+          14
+        ],
+        "ce": 4.5265,
+        "ppl": 92.43,
+        "ppl_change_pct": -0.3
+      }
+    },
+    "code": {
+      "base_ce": 4.0663,
+      "base_ppl": 58.34,
+      "keep_8": {
+        "cols": [
+          7,
+          11,
+          2,
+          0,
+          13,
+          14,
+          4,
+          1
+        ],
+        "ce": 4.0664,
+        "ppl": 58.34,
+        "ppl_change_pct": 0.01
+      },
+      "keep_4": {
+        "cols": [
+          7,
+          11,
+          2,
+          0
+        ],
+        "ce": 4.0681,
+        "ppl": 58.45,
+        "ppl_change_pct": 0.18
+      }
+    },
+    "math": {
+      "base_ce": 4.6047,
+      "base_ppl": 99.95,
+      "keep_8": {
+        "cols": [
+          2,
+          4,
+          11,
+          0,
+          6,
+          9,
+          10,
+          12
+        ],
+        "ce": 4.6034,
+        "ppl": 99.82,
+        "ppl_change_pct": -0.13
+      },
+      "keep_4": {
+        "cols": [
+          2,
+          4,
+          11,
+          0
+        ],
+        "ce": 4.6033,
+        "ppl": 99.81,
+        "ppl_change_pct": -0.14
+      }
+    }
+  },
+  "ssd_benchmark": {
+    "total_mb_loaded": 512.0,
+    "double_router_ttft_load_s": 0.964,
+    "double_router_bw_mbs": 531.0,
+    "scattered_same_mb_s": 1.229,
+    "scattered_bw_mbs": 416.7,
+    "classic_moe_1_token_io_s": 0.609,
+    "classic_moe_max_tok_per_s": 1.64,
+    "double_router_200tok_total_io_s": 0.964,
+    "classic_moe_200tok_total_io_s": 121.8
+  },
+  "gap_closed_pct": -2.8,
+  "column_domain_purity": 0.421
+}

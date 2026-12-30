@@ -1,0 +1,428 @@
+{
+  "dense": [
+    {
+      "step": 150,
+      "tokens": 1228800,
+      "elapsed_s": 13.86,
+      "train_ce": 7.04314,
+      "val_ce": 5.9937,
+      "val_ppl": 400.893,
+      "dom_losses": {
+        "wiki": 6.40193,
+        "fiction": 5.97098,
+        "medical": 6.26152,
+        "legal": 5.34025
+      }
+    },
+    {
+      "step": 300,
+      "tokens": 2457600,
+      "elapsed_s": 27.34,
+      "train_ce": 5.70779,
+      "val_ce": 5.46522,
+      "val_ppl": 236.328,
+      "dom_losses": {
+        "wiki": 5.90081,
+        "fiction": 5.52451,
+        "medical": 5.74579,
+        "legal": 4.68999
+      }
+    },
+    {
+      "step": 450,
+      "tokens": 3686400,
+      "elapsed_s": 40.79,
+      "train_ce": 5.36088,
+      "val_ce": 5.19714,
+      "val_ppl": 180.755,
+      "dom_losses": {
+        "wiki": 5.64787,
+        "fiction": 5.29633,
+        "medical": 5.48553,
+        "legal": 4.35893
+      }
+    },
+    {
+      "step": 600,
+      "tokens": 4915200,
+      "elapsed_s": 54.62,
+      "train_ce": 5.11125,
+      "val_ce": 4.99028,
+      "val_ppl": 146.978,
+      "dom_losses": {
+        "wiki": 5.44324,
+        "fiction": 5.12414,
+        "medical": 5.25546,
+        "legal": 4.13821
+      }
+    },
+    {
+      "step": 750,
+      "tokens": 6144000,
+      "elapsed_s": 68.37,
+      "train_ce": 4.91701,
+      "val_ce": 4.82169,
+      "val_ppl": 124.174,
+      "dom_losses": {
+        "wiki": 5.27956,
+        "fiction": 4.98713,
+        "medical": 5.07386,
+        "legal": 3.94628
+      }
+    },
+    {
+      "step": 900,
+      "tokens": 7372800,
+      "elapsed_s": 82.08,
+      "train_ce": 4.74291,
+      "val_ce": 4.68408,
+      "val_ppl": 108.211,
+      "dom_losses": {
+        "wiki": 5.14429,
+        "fiction": 4.8628,
+        "medical": 4.91877,
+        "legal": 3.81055
+      }
+    },
+    {
+      "step": 1050,
+      "tokens": 8601600,
+      "elapsed_s": 96.34,
+      "train_ce": 4.56272,
+      "val_ce": 4.58059,
+      "val_ppl": 97.572,
+      "dom_losses": {
+        "wiki": 5.04182,
+        "fiction": 4.78058,
+        "medical": 4.80571,
+        "legal": 3.69443
+      }
+    },
+    {
+      "step": 1200,
+      "tokens": 9830400,
+      "elapsed_s": 110.01,
+      "train_ce": 4.4787,
+      "val_ce": 4.49805,
+      "val_ppl": 89.842,
+      "dom_losses": {
+        "wiki": 4.96389,
+        "fiction": 4.71625,
+        "medical": 4.70324,
+        "legal": 3.60892
+      }
+    },
+    {
+      "step": 1350,
+      "tokens": 11059200,
+      "elapsed_s": 123.31,
+      "train_ce": 4.4215,
+      "val_ce": 4.44321,
+      "val_ppl": 85.047,
+      "dom_losses": {
+        "wiki": 4.90392,
+        "fiction": 4.67002,
+        "medical": 4.64543,
+        "legal": 3.55349
+      }
+    },
+    {
+      "step": 1500,
+      "tokens": 12288000,
+      "elapsed_s": 136.54,
+      "train_ce": 4.37059,
+      "val_ce": 4.40991,
+      "val_ppl": 82.262,
+      "dom_losses": {
+        "wiki": 4.86961,
+        "fiction": 4.6391,
+        "medical": 4.61486,
+        "legal": 3.51613
+      }
+    }
+  ],
+  "token_moe_e32": [
+    {
+      "step": 150,
+      "tokens": 1228800,
+      "elapsed_s": 20.53,
+      "train_ce": 6.99123,
+      "val_ce": 5.90616,
+      "val_ppl": 367.294,
+      "dom_losses": {
+        "wiki": 6.3262,
+        "fiction": 5.91486,
+        "medical": 6.16626,
+        "legal": 5.21738
+      }
+    },
+    {
+      "step": 300,
+      "tokens": 2457600,
+      "elapsed_s": 40.38,
+      "train_ce": 5.63124,
+      "val_ce": 5.38348,
+      "val_ppl": 217.779,
+      "dom_losses": {
+        "wiki": 5.81781,
+        "fiction": 5.44641,
+        "medical": 5.68062,
+        "legal": 4.58911
+      }
+    },
+    {
+      "step": 450,
+      "tokens": 3686400,
+      "elapsed_s": 61.06,
+      "train_ce": 5.26995,
+      "val_ce": 5.09282,
+      "val_ppl": 162.848,
+      "dom_losses": {
+        "wiki": 5.55529,
+        "fiction": 5.2004,
+        "medical": 5.36682,
+        "legal": 4.24885
+      }
+    },
+    {
+      "step": 600,
+      "tokens": 4915200,
+      "elapsed_s": 81.93,
+      "train_ce": 4.99573,
+      "val_ce": 4.86916,
+      "val_ppl": 130.211,
+      "dom_losses": {
+        "wiki": 5.33367,
+        "fiction": 5.01603,
+        "medical": 5.10673,
+        "legal": 4.02015
+      }
+    },
+    {
+      "step": 750,
+      "tokens": 6144000,
+      "elapsed_s": 102.4,
+      "train_ce": 4.77757,
+      "val_ce": 4.67247,
+      "val_ppl": 106.962,
+      "dom_losses": {
+        "wiki": 5.13854,
+        "fiction": 4.85355,
+        "medical": 4.90279,
+        "legal": 3.7951
+      }
+    },
+    {
+      "step": 900,
+      "tokens": 7372800,
+      "elapsed_s": 122.7,
+      "train_ce": 4.5772,
+      "val_ce": 4.51904,
+      "val_ppl": 91.748,
+      "dom_losses": {
+        "wiki": 4.96961,
+        "fiction": 4.7222,
+        "medical": 4.73298,
+        "legal": 3.65143
+      }
+    },
+    {
+      "step": 1050,
+      "tokens": 8601600,
+      "elapsed_s": 143.3,
+      "train_ce": 4.36373,
+      "val_ce": 4.40959,
+      "val_ppl": 82.236,
+      "dom_losses": {
+        "wiki": 4.85865,
+        "fiction": 4.63408,
+        "medical": 4.60824,
+        "legal": 3.53746
+      }
+    },
+    {
+      "step": 1200,
+      "tokens": 9830400,
+      "elapsed_s": 164.22,
+      "train_ce": 4.27229,
+      "val_ce": 4.32058,
+      "val_ppl": 75.233,
+      "dom_losses": {
+        "wiki": 4.77048,
+        "fiction": 4.56543,
+        "medical": 4.50226,
+        "legal": 3.44428
+      }
+    },
+    {
+      "step": 1350,
+      "tokens": 11059200,
+      "elapsed_s": 185.14,
+      "train_ce": 4.20672,
+      "val_ce": 4.26353,
+      "val_ppl": 71.061,
+      "dom_losses": {
+        "wiki": 4.70732,
+        "fiction": 4.52066,
+        "medical": 4.43384,
+        "legal": 3.39246
+      }
+    },
+    {
+      "step": 1500,
+      "tokens": 12288000,
+      "elapsed_s": 207.24,
+      "train_ce": 4.15201,
+      "val_ce": 4.22481,
+      "val_ppl": 68.362,
+      "dom_losses": {
+        "wiki": 4.66289,
+        "fiction": 4.48687,
+        "medical": 4.3993,
+        "legal": 3.3503
+      }
+    }
+  ],
+  "double_router_v4": [
+    {
+      "step": 150,
+      "tokens": 1228800,
+      "elapsed_s": 22.02,
+      "train_ce": 7.02131,
+      "val_ce": 5.96544,
+      "val_ppl": 389.723,
+      "dom_losses": {
+        "wiki": 6.3945,
+        "fiction": 5.95057,
+        "medical": 6.2145,
+        "legal": 5.30239
+      }
+    },
+    {
+      "step": 300,
+      "tokens": 2457600,
+      "elapsed_s": 43.46,
+      "train_ce": 5.68468,
+      "val_ce": 5.43969,
+      "val_ppl": 230.37,
+      "dom_losses": {
+        "wiki": 5.87841,
+        "fiction": 5.50022,
+        "medical": 5.72416,
+        "legal": 4.65602
+      }
+    },
+    {
+      "step": 450,
+      "tokens": 3686400,
+      "elapsed_s": 65.44,
+      "train_ce": 5.3391,
+      "val_ce": 5.16815,
+      "val_ppl": 175.589,
+      "dom_losses": {
+        "wiki": 5.62122,
+        "fiction": 5.26877,
+        "medical": 5.45255,
+        "legal": 4.33006
+      }
+    },
+    {
+      "step": 600,
+      "tokens": 4915200,
+      "elapsed_s": 88.38,
+      "train_ce": 5.08543,
+      "val_ce": 4.96245,
+      "val_ppl": 142.943,
+      "dom_losses": {
+        "wiki": 5.42164,
+        "fiction": 5.09584,
+        "medical": 5.22299,
+        "legal": 4.10933
+      }
+    },
+    {
+      "step": 750,
+      "tokens": 6144000,
+      "elapsed_s": 109.82,
+      "train_ce": 4.88598,
+      "val_ce": 4.7865,
+      "val_ppl": 119.881,
+      "dom_losses": {
+        "wiki": 5.26271,
+        "fiction": 4.95292,
+        "medical": 5.03327,
+        "legal": 3.89726
+      }
+    },
+    {
+      "step": 900,
+      "tokens": 7372800,
+      "elapsed_s": 131.14,
+      "train_ce": 4.69932,
+      "val_ce": 4.63753,
+      "val_ppl": 103.289,
+      "dom_losses": {
+        "wiki": 5.10589,
+        "fiction": 4.82006,
+        "medical": 4.87406,
+        "legal": 3.75008
+      }
+    },
+    {
+      "step": 1050,
+      "tokens": 8601600,
+      "elapsed_s": 152.09,
+      "train_ce": 4.50146,
+      "val_ce": 4.53134,
+      "val_ppl": 92.883,
+      "dom_losses": {
+        "wiki": 5.00616,
+        "fiction": 4.73189,
+        "medical": 4.75187,
+        "legal": 3.6355
+      }
+    },
+    {
+      "step": 1200,
+      "tokens": 9830400,
+      "elapsed_s": 173.08,
+      "train_ce": 4.41481,
+      "val_ce": 4.44658,
+      "val_ppl": 85.335,
+      "dom_losses": {
+        "wiki": 4.92978,
+        "fiction": 4.66269,
+        "medical": 4.65625,
+        "legal": 3.53765
+      }
+    },
+    {
+      "step": 1350,
+      "tokens": 11059200,
+      "elapsed_s": 194.02,
+      "train_ce": 4.35563,
+      "val_ce": 4.39411,
+      "val_ppl": 80.973,
+      "dom_losses": {
+        "wiki": 4.87328,
+        "fiction": 4.61709,
+        "medical": 4.5982,
+        "legal": 3.48787
+      }
+    },
+    {
+      "step": 1500,
+      "tokens": 12288000,
+      "elapsed_s": 214.38,
+      "train_ce": 4.3043,
+      "val_ce": 4.35898,
+      "val_ppl": 78.177,
+      "dom_losses": {
+        "wiki": 4.8353,
+        "fiction": 4.58538,
+        "medical": 4.56697,
+        "legal": 3.44828
+      }
+    }
+  ]
+}
