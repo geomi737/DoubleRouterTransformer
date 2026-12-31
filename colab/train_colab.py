@@ -425,7 +425,8 @@ class DoubleRouterScaleLM(nn.Module):
         if targets is not None:
             if prefix_lens is not None:
                 pos = torch.arange(T, device=device).unsqueeze(0)
-                masked_targets = targets.masked_fill(~(pos >= prefix_lens.unsqueeze(1)), -100)
+                # Supervise starting at pos == prefix_len - 1 (exact first continuation token, 100% causal!)
+                masked_targets = targets.masked_fill(~(pos >= (prefix_lens - 1).unsqueeze(1)), -100)
             else:
                 masked_targets = targets
             ce_loss = F.cross_entropy(logits.reshape(-1, logits.size(-1)), masked_targets.reshape(-1), ignore_index=-100)
@@ -636,17 +637,24 @@ class AsyncMultiDomainStream:
 
     def _prefetch_loop(self):
         n_dom = len(self.domains)
+        short_hi = max(8, self.seq_len // 8)
         while not self._stop.is_set():
             seqs = np.empty((self.batch_size, self.seq_len + 1), dtype=np.int64)
-            p_np = self.rng.integers(self.seq_len // 8, self.seq_len // 2, size=self.batch_size)
+            # 40% short prompts [1, 128) + 60% medium/long prompts [128, 512)
+            # so positions 0..127 and short-prompt coarse routing are fully trained!
+            short_p = self.rng.integers(1, short_hi, size=self.batch_size)
+            long_p = self.rng.integers(short_hi, self.seq_len // 2, size=self.batch_size)
+            p_np = np.where(self.rng.random(self.batch_size) < 0.40, short_p, long_p)
             for i in range(self.batch_size):
                 d = int(self.rng.integers(0, n_dom))
                 s = self._next_seq_for_domain(d)
                 if self.cross_domain_prob > 0 and self.rng.random() < self.cross_domain_prob:
                     d2 = (d + int(self.rng.integers(1, n_dom))) % n_dom
                     s2 = self._next_seq_for_domain(d2)
-                    sp = int(p_np[i])
-                    s = np.concatenate([s[:sp], s2[sp:]], axis=0)
+                    # Stitch AFTER an explicit EOS boundary at a random later offset, never abruptly mid-sentence at prefix_len
+                    lo_st = min(self.seq_len - 64, max(int(p_np[i]) + 32, 64))
+                    sp_st = int(self.rng.integers(lo_st, self.seq_len - 32))
+                    s = np.concatenate([s[:sp_st], np.array([self.eos_id], dtype=s.dtype), s2[sp_st + 1:]], axis=0)
                 seqs[i] = s
             while not self._stop.is_set():
                 try:
