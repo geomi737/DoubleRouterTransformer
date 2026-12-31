@@ -133,3 +133,9 @@ python3 train_eval.py --model all
 python3 analyze.py
 python3 make_charts.py
 ```
+
+---
+
+## License
+
+MIT License — see [LICENSE](LICENSE).
