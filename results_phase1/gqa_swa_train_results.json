@@ -1,0 +1,77 @@
+{
+  "total_params_m": 49.07,
+  "active_params_m": 11.65,
+  "train_seconds": 346.1,
+  "val_ce": 4.3371,
+  "val_ppl": 76.48,
+  "purity": 0.489,
+  "alive": 32,
+  "dom_ppl": {
+    "en": 122.13,
+    "ru": 72.81,
+    "code": 45.71,
+    "math": 84.19
+  },
+  "pruning": {
+    "en": {
+      "full_ppl": 122.13,
+      "keep_best_8": [
+        122.69,
+        0.47
+      ],
+      "drop_top_4": [
+        154.82,
+        26.77
+      ],
+      "keep_worst_8": [
+        154.79,
+        26.75
+      ]
+    },
+    "ru": {
+      "full_ppl": 72.81,
+      "keep_best_8": [
+        72.96,
+        0.21
+      ],
+      "drop_top_4": [
+        122.62,
+        68.42
+      ],
+      "keep_worst_8": [
+        124.06,
+        70.39
+      ]
+    },
+    "code": {
+      "full_ppl": 45.71,
+      "keep_best_8": [
+        45.48,
+        -0.5
+      ],
+      "drop_top_4": [
+        52.28,
+        14.38
+      ],
+      "keep_worst_8": [
+        54.44,
+        19.1
+      ]
+    },
+    "math": {
+      "full_ppl": 84.19,
+      "keep_best_8": [
+        83.78,
+        -0.49
+      ],
+      "drop_top_4": [
+        86.53,
+        2.77
+      ],
+      "keep_worst_8": [
+        90.67,
+        7.69
+      ]
+    }
+  }
+}

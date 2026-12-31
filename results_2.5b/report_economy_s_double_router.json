@@ -1,0 +1,201 @@
+{
+  "run_name": "economy_s_double_router",
+  "arch": "double_router",
+  "val_ce": 2.7348,
+  "val_ppl": 15.41,
+  "dom_ppl": {
+    "en_edu": 27.05,
+    "ru": 19.84,
+    "code": 4.42,
+    "math": 9.2,
+    "medical": 14.52,
+    "legal": 42.2
+  },
+  "avg_unique_experts": 7.97,
+  "lru_warm_hit_rate": null,
+  "purity": 0.679,
+  "pruning": {
+    "en_edu": {
+      "full_ppl": 27.05,
+      "keep_best_M": [
+        27.08,
+        0.11
+      ],
+      "drop_top_half_M": [
+        34.92,
+        29.1
+      ],
+      "keep_worst_M": [
+        37.34,
+        38.05
+      ]
+    },
+    "ru": {
+      "full_ppl": 19.84,
+      "keep_best_M": [
+        19.85,
+        0.04
+      ],
+      "drop_top_half_M": [
+        34.2,
+        72.41
+      ],
+      "keep_worst_M": [
+        50.78,
+        155.94
+      ]
+    },
+    "code": {
+      "full_ppl": 4.42,
+      "keep_best_M": [
+        4.43,
+        0.06
+      ],
+      "drop_top_half_M": [
+        6.23,
+        40.79
+      ],
+      "keep_worst_M": [
+        7.29,
+        64.91
+      ]
+    },
+    "math": {
+      "full_ppl": 9.2,
+      "keep_best_M": [
+        9.18,
+        -0.18
+      ],
+      "drop_top_half_M": [
+        13.57,
+        47.57
+      ],
+      "keep_worst_M": [
+        13.82,
+        50.27
+      ]
+    },
+    "medical": {
+      "full_ppl": 14.52,
+      "keep_best_M": [
+        14.53,
+        0.1
+      ],
+      "drop_top_half_M": [
+        21.07,
+        45.14
+      ],
+      "keep_worst_M": [
+        23.43,
+        61.42
+      ]
+    },
+    "legal": {
+      "full_ppl": 42.2,
+      "keep_best_M": [
+        41.92,
+        -0.66
+      ],
+      "drop_top_half_M": [
+        50.56,
+        19.81
+      ],
+      "keep_worst_M": [
+        56.45,
+        33.78
+      ]
+    }
+  },
+  "samples": [
+    {
+      "domain": "en_edu",
+      "cols": [
+        0,
+        13,
+        17,
+        2,
+        26,
+        29,
+        18,
+        15
+      ],
+      "prompt": "In astrophysics, a neutron star is formed when a massive star",
+      "gen": " closes the disk of a neutron star.\nCosmic dwarf star formation is the process of forming dwarf stars that are eventually called neutron star formation. The star formation processes energy through its energy cycles. The process is known as neutron star formation.\nCosmic dwarf star formation is"
+    },
+    {
+      "domain": "ru",
+      "cols": [
+        27,
+        9,
+        22,
+        1,
+        8,
+        11,
+        30,
+        7
+      ],
+      "prompt": "История развития вычислительной техники в двадцатом веке началась с",
+      "gen": " первого полета атомной подводной лодки «Стад» (Студенческий корабль «Стад») с реактивной подводной лодкой, которая имела раздельный боевой состав.\n\nВ конце 1940-х годов на «Стад» была создана дизель"
+    },
+    {
+      "domain": "code",
+      "cols": [
+        3,
+        10,
+        16,
+        19,
+        28,
+        26,
+        25,
+        18
+      ],
+      "prompt": "def binary_search(arr: list[int], target: int) -> int:\n    \"\"\"Return index of target\"\"\"\n",
+      "gen": "\n# --------------------------------------------------------------------\n\n# --------------------------------------------------------------------\nclass Search(object):\n    \"\"\"\n    A Base Search object for a given object.\n\n    This allows us to search more than once.\n    \"\"\"\n\n    def __init__(self, query=None, search_opts=None, search_opts_opts="
+    },
+    {
+      "domain": "math",
+      "cols": [
+        26,
+        15,
+        18,
+        25,
+        24,
+        9,
+        12,
+        8
+      ],
+      "prompt": "Theorem: For any prime number p > 2, let us prove that",
+      "gen": " p is prime.\n\nProof: For a prime number p > 2, let us prove that p is prime.\n\nProof: Since p is prime, we can use the following properties for the proof:\n\n1. If p is prime, then p is a prime number.\n2."
+    },
+    {
+      "domain": "medical",
+      "cols": [
+        7,
+        31,
+        20,
+        23,
+        3,
+        8,
+        14,
+        9
+      ],
+      "prompt": "Patients presenting with acute myocardial infarction were treated with",
+      "gen": " percutaneous transluminal coronary angioplasty ( pta ) and coronary artery bypass grafting with balloon angioplasty . \n the stent was positioned directly in the proximal left anterior descending coronary artery ( lad ) and right coronary artery ( rca ) . \n the study was approved by the institutional review board of the national university hospital ( irb"
+    },
+    {
+      "domain": "legal",
+      "cols": [
+        4,
+        6,
+        14,
+        24,
+        12,
+        5,
+        9,
+        16
+      ],
+      "prompt": "The Court held that the applicant's rights under Article 6 of the Convention",
+      "gen": " of the Pacific were violated by the court's failure to include the language in Article 6 as follows:\nThe court in State v. Bair, 213 Kan. 650, 652, 517 P.2d 923, concluded that the language in Article 6 clearly and unambiguously covers the subject matter"
+    }
+  ]
+}

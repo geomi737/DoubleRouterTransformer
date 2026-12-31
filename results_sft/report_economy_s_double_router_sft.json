@@ -1,0 +1,358 @@
+{
+  "run_name": "economy_s_double_router_sft",
+  "base_step": 19000,
+  "sft_steps": 1498,
+  "val_ce": 1.863,
+  "val_ppl": 6.44,
+  "purity": 0.627,
+  "alive": 32,
+  "dom_ppl": {
+    "en_chat": 6.62,
+    "ru_chat": 11.32,
+    "code": 2.87,
+    "math": 2.49,
+    "medical": 5.09,
+    "legal": 13.22
+  },
+  "pruning": {
+    "en_chat": {
+      "full_ppl": 6.62,
+      "keep_best_M": [
+        7.24,
+        9.5
+      ],
+      "drop_top_half_M": [
+        7.72,
+        16.77
+      ],
+      "keep_worst_M": [
+        10.9,
+        64.81
+      ]
+    },
+    "ru_chat": {
+      "full_ppl": 11.32,
+      "keep_best_M": [
+        11.31,
+        -0.05
+      ],
+      "drop_top_half_M": [
+        20.1,
+        77.6
+      ],
+      "keep_worst_M": [
+        35.48,
+        213.44
+      ]
+    },
+    "code": {
+      "full_ppl": 2.87,
+      "keep_best_M": [
+        2.88,
+        0.22
+      ],
+      "drop_top_half_M": [
+        4.39,
+        52.76
+      ],
+      "keep_worst_M": [
+        5.53,
+        92.47
+      ]
+    },
+    "math": {
+      "full_ppl": 2.49,
+      "keep_best_M": [
+        2.47,
+        -0.73
+      ],
+      "drop_top_half_M": [
+        3.8,
+        52.88
+      ],
+      "keep_worst_M": [
+        5.02,
+        101.82
+      ]
+    },
+    "medical": {
+      "full_ppl": 5.09,
+      "keep_best_M": [
+        5.06,
+        -0.51
+      ],
+      "drop_top_half_M": [
+        6.6,
+        29.74
+      ],
+      "keep_worst_M": [
+        9.58,
+        88.24
+      ]
+    },
+    "legal": {
+      "full_ppl": 13.22,
+      "keep_best_M": [
+        13.51,
+        2.22
+      ],
+      "drop_top_half_M": [
+        15.49,
+        17.22
+      ],
+      "keep_worst_M": [
+        20.66,
+        56.32
+      ]
+    }
+  },
+  "history": [
+    {
+      "step": 0,
+      "val_ce": 2.4131,
+      "val_ppl": 11.17,
+      "dom_ce": {
+        "en_chat": 2.2937,
+        "ru_chat": 2.8797,
+        "code": 1.5019,
+        "math": 2.0071,
+        "medical": 2.2122,
+        "legal": 3.0728
+      }
+    },
+    {
+      "step": 250,
+      "val_ce": 2.0097,
+      "val_ppl": 7.46,
+      "dom_ce": {
+        "en_chat": 2.0344,
+        "ru_chat": 2.5849,
+        "code": 1.1694,
+        "math": 1.0716,
+        "medical": 1.7771,
+        "legal": 2.7261
+      }
+    },
+    {
+      "step": 500,
+      "val_ce": 1.9357,
+      "val_ppl": 6.93,
+      "dom_ce": {
+        "en_chat": 1.9558,
+        "ru_chat": 2.5057,
+        "code": 1.1059,
+        "math": 0.9958,
+        "medical": 1.7002,
+        "legal": 2.6604
+      }
+    },
+    {
+      "step": 750,
+      "val_ce": 1.8923,
+      "val_ppl": 6.63,
+      "dom_ce": {
+        "en_chat": 1.9151,
+        "ru_chat": 2.4584,
+        "code": 1.0752,
+        "math": 0.9566,
+        "medical": 1.6515,
+        "legal": 2.6087
+      }
+    },
+    {
+      "step": 1000,
+      "val_ce": 1.8788,
+      "val_ppl": 6.55,
+      "dom_ce": {
+        "en_chat": 1.9004,
+        "ru_chat": 2.4445,
+        "code": 1.0676,
+        "math": 0.9323,
+        "medical": 1.6373,
+        "legal": 2.6021
+      }
+    },
+    {
+      "step": 1250,
+      "val_ce": 1.869,
+      "val_ppl": 6.48,
+      "dom_ce": {
+        "en_chat": 1.8918,
+        "ru_chat": 2.4331,
+        "code": 1.0604,
+        "math": 0.9203,
+        "medical": 1.6307,
+        "legal": 2.5912
+      }
+    },
+    {
+      "step": 1498,
+      "val_ce": 1.863,
+      "val_ppl": 6.44,
+      "dom_ce": {
+        "en_chat": 1.8894,
+        "ru_chat": 2.4264,
+        "code": 1.055,
+        "math": 0.9118,
+        "medical": 1.6268,
+        "legal": 2.5815
+      }
+    }
+  ],
+  "showcase": [
+    {
+      "user": "Hello!",
+      "cols": [
+        26,
+        18,
+        25,
+        15,
+        22,
+        11,
+        9,
+        8
+      ],
+      "assistant": "Hello! How can I help you today?"
+    },
+    {
+      "user": "Bro can you genuinely answer me",
+      "cols": [
+        13,
+        17,
+        31,
+        25,
+        7,
+        23,
+        15,
+        22
+      ],
+      "assistant": "I can help you."
+    },
+    {
+      "user": "What is the capital of France?",
+      "cols": [
+        31,
+        7,
+        13,
+        26,
+        17,
+        23,
+        18,
+        15
+      ],
+      "assistant": "The capital of France is Paris."
+    },
+    {
+      "user": "What is 2 + 2?",
+      "cols": [
+        26,
+        18,
+        15,
+        31,
+        25,
+        7,
+        23,
+        20
+      ],
+      "assistant": "2 + 2 = 4."
+    },
+    {
+      "user": "Solve 2 + x = 3 for x.",
+      "cols": [
+        26,
+        18,
+        15,
+        25,
+        31,
+        24,
+        22,
+        12
+      ],
+      "assistant": "Subtract 2 from both sides:\nx = 3 - 2 = 1.\n\nFinal Answer: 1"
+    },
+    {
+      "user": "Какая столица у Франции?",
+      "cols": [
+        22,
+        9,
+        1,
+        27,
+        11,
+        8,
+        31,
+        30
+      ],
+      "assistant": "Столица Франции — Париж."
+    },
+    {
+      "user": "Чтобы написать python скрипт для вывода hello world, что нужно сделать?",
+      "cols": [
+        19,
+        28,
+        16,
+        3,
+        10,
+        22,
+        27,
+        11
+      ],
+      "assistant": "Вацание hello world - это я приложение для письма."
+    },
+    {
+      "user": "Россия — это какая страна? Расскажи кратко.",
+      "cols": [
+        22,
+        27,
+        9,
+        1,
+        11,
+        8,
+        30,
+        5
+      ],
+      "assistant": "Россия — это какая страна?"
+    },
+    {
+      "user": "Write a Python function to perform binary search on a sorted list.",
+      "cols": [
+        19,
+        28,
+        3,
+        16,
+        10,
+        25,
+        30,
+        11
+      ],
+      "assistant": "def binary_search(list, target):\n    for i in range(len(list)):\n        if list[i] == target:\n            return i\n    return -1"
+    },
+    {
+      "user": "What are the first-line medications for acute myocardial infarction?",
+      "cols": [
+        31,
+        7,
+        23,
+        20,
+        17,
+        13,
+        22,
+        9
+      ],
+      "assistant": "Acute myocardial infarction is a serious and potentially life-threatening condition that requires prompt medical attention. It can be caused by a variety of factors, including heart failure, hypertension, and other cardiovascular conditions. In addition to acute myocardial infarction, medications such as nitrates or vasodilators may also cause further complications if not treated promptly."
+    },
+    {
+      "user": "What is the difference between civil law and criminal law?",
+      "cols": [
+        31,
+        7,
+        6,
+        23,
+        4,
+        24,
+        13,
+        15
+      ],
+      "assistant": "Civil law is the legal system that regulates criminal offenses, including rape and battery. Civil laws are often referred to as \"criminal laws,\" which are laws that protect individuals from their crimes against death or other harm. It's important for civil lawyers to be able to communicate with each of them in writing, explaining why certain crimes are committed, and what they're doing for. They can also provide guidance on how to proceed without legal intervention, such as filing a complaint with the appropriate courts."
+    }
+  ]
+}

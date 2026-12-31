@@ -1,8 +1,15 @@
 # DoubleRouterTransformer
 
-**Two-Level Vertical-Column MoE for Zero-Stall SSD/Flash Offloading, On-Device Inference, and Lossless −75% Domain Pruning.**
+**Two-Level Vertical-Column MoE for Zero-Stall SSD/Flash Offloading, Lossless −75% Domain Pruning, and Pretrained Token-MoE Retrofitting.**
 
 ![DoubleRouterTransformer Architecture](results/architecture.png)
+
+### Key Highlights
+- **270M / 2.50B-Token Scale-Up (6 domains):** Reached **Val PPL `15.41`** (`32/32` alive, `purity = 0.679`) with **lossless −75% domain pruning (`−0.09%` avg PPL Δ)** vs **`+33.8%` to `+155.9%`** anti-pruning degradation (`results_2.5b/`).
+- **Token-MoE → DoubleRouter Retrofit (Breakthrough):** Unsupervised **Hungarian Vertical Alignment** (`0` steps, `ΔPPL = 0.000`) + **Self-Distillation** converts a pretrained classic `Token-MoE` into a `DoubleRouter (M=8/32)` with only **`+4.5%` PPL gap under strict `PURE-KL (0% CE)`** — **5× smaller** than training DoubleRouter from scratch (`+22.8%`), reaching **`purity = 0.874`** and **`+310.2%` RU anti-pruning** (`retrofit_moe.py`).
+- **6-Domain Chat SFT + One-File `infer.py`:** SFT drops assistant PPL from **`11.17 → 6.44`** in 41 min on a single 8 GB RTX 4060 while preserving vertical specialization (**`+213.4%` RU anti-pruning**), exhibiting emergent **compositional routing** (`CODE:5 + RU:3`, `RU:6 + MATH:2`), and running at **`50–66 tok/s`** with a live Terminal Expert HUD (`infer.py`).
+- **Orthogonal Attention Compatibility (`GQA + SWA`):** Verified with Grouped-Query + Sliding-Window Attention (`fast_double_router.py`) without breaking vertical domain specialization.
+- **Reproducible Jupyter/Colab Suite:** 4 end-to-end `.ipynb` notebooks in [`notebooks/`](notebooks/) for pretraining, SFT, Token-MoE retrofitting, and live pruning demos.
 
 ---
 
@@ -19,9 +26,9 @@ Standard token-level Mixture-of-Experts (MoE) models route every token independe
 
 ---
 
-## Training Recipe: v1 → v4 Ablation Study (RTX 4060)
+## Training Recipe: v1 → v4 Ablation Study
 
-Getting unsupervised vertical columns to specialize cleanly without collapse or silencing required solving two distinct failure modes discovered through systematic ablations:
+Getting unsupervised vertical columns to specialize cleanly without collapse or silencing required solving two distinct failure modes discovered through systematic ablations on RTX 4060:
 
 | Version | Coarse Router & Capacity Design | Outcome / Diagnosis |
 | :--- | :--- | :--- |
@@ -32,75 +39,26 @@ Getting unsupervised vertical columns to specialize cleanly without collapse or 
 
 ---
 
-## Completed Research Results (RTX 4060, Strictly Held-Out Validation)
+## 1. Scale-Up: 270M Parameters / 2.50B Tokens (6 Domains)
 
-All models are strictly **iso-FLOP matched on active compute** (`~12.8M` active params, `12.3M` training tokens, strictly causal prefix-masked loss on continuation tokens `[64..255]`, evaluated on `1,600` held-out validation sequences per benchmark).
+We scaled the v4 recipe to **`economy_s`** (`14` layers = `2 Dense + 12 MoE`, `d_model=512`, `vocab=32768`, `max_seq_len=1024`, `E=32`, `M=8`, `K=3`, `d_ff_shared=d_ff_expert=384`) and trained for **`19,074` steps (`2.500B` unique tokens, ~1 epoch)** across 6 ungated Parquet HF streams (`FineWeb-Edu`, `Ru-Wikipedia`, `CodeParrot Python`, `FineMath-4plus`, `PubMed`, `US Caselaw`) with `[1, 512)` random prefix coverage and 10% EOS-delimited cross-domain stitching.
 
-### 1. Held-Out Validation Perplexity (↓ lower is better)
+![2.5B Training Loss Curve](results_2.5b/loss_economy_s_double_router.png)
+![2.5B 6-Domain Vertical Column Heatmap](results_2.5b/heatmap_economy_s_double_router.png)
 
-![Held-Out Validation Scores](results/chart_scores.png)
+**Final Held-Out Validation (`step 19,074`):** `val_ce = 2.7347` (**PPL `15.41`**), **`purity = 0.679`**, **`32/32` alive columns**, **`7.97 / 8.00`** average unique experts per layer.
 
-**Benchmark A — Multi-Domain (`EN` / `RU` / `Python Code` / `Math`):**
+| Domain | Full (32/32 cols) | Keep **BEST-8 (−75% routed weights)** | Δ BEST-8 | Drop TOP-4 cols | Keep **WORST-8** (Anti-Prune) |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **`en_edu`** | 27.05 | **27.08** | `+0.11%` | 34.92 (`+29.1%`) | 37.34 (**`+38.05%`**) |
+| **`ru`** | 19.84 | **19.85** | `+0.04%` | 34.20 (`+72.4%`) | 50.78 (**`+155.94%`**) |
+| **`code`** | 4.42 | **4.43** | `+0.06%` | 6.23 (`+40.8%`) | 7.29 (**`+64.91%`**) |
+| **`math`** | 9.20 | **9.18** | **`−0.18%`** | 13.57 (`+47.6%`) | 13.82 (**`+50.27%`**) |
+| **`medical`** | 14.52 | **14.53** | `+0.10%` | 21.07 (`+45.1%`) | 23.43 (**`+61.42%`**) |
+| **`legal`** | 42.20 | **41.92** | **`−0.66%`** | 50.56 (`+19.8%`) | 56.45 (**`+33.78%`**) |
+| **Average Δ** | — | — | **`−0.09%`** | `+42.5%` | **`+67.4%`** |
 
-| Model | Total / Active | Val Loss (PPL) | EN | RU | CODE | MATH | Unique Experts / Layer |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Dense** | 12.8M / 12.8M | 4.545 (94.2) | 146.4 | 97.9 | 55.8 | 98.4 | — |
-| **DoubleRouter v4** (`M=8/32`) | 50.3M / 12.9M | **4.453 (85.9)** | **134.0** | **79.1** | **54.5** | **94.1** | **7.86 / 32 (25%)** |
-| **Classic Token-MoE** (`E=32`) | 50.3M / 12.9M | 4.247 (69.9) | 114.3 | 71.3 | 39.0 | 75.1 | 30.2 / 32 (94%+) |
-
-*Closes **31.0%** of the `Dense → Token-MoE(E=32)` gap overall (**67.2%** on Russian) while bounding loaded experts to strictly **25%** per request.*
-
-**Benchmark B — Pure Single-Language English Prose (`wiki` / `fiction` / `medical` / `legal`):**
-
-To verify that Coarse Router specialization is genuinely **semantic** (and not just trivial alphabet/token-ID detection across Russian vs Python), we ran an identical benchmark on 100% English prose:
-
-| Model | Total / Active | Val Loss (PPL) | WIKI | FICTION | MEDICAL | LEGAL | Unique Experts / Layer |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Dense** | 12.8M / 12.8M | 4.410 (82.3) | 130.3 | 103.5 | 101.0 | 33.6 | — |
-| **DoubleRouter v4** (`M=8/32`) | 50.3M / 12.9M | **4.359 (78.2)** | **125.9** | **98.0** | **96.2** | **31.4** | **7.98 / 32 (25%)** |
-| **Classic Token-MoE** (`E=32`) | 50.3M / 12.9M | 4.225 (68.4) | 105.9 | 88.8 | 81.4 | 28.5 | **30.24 / 32 (94.5%)** |
-
-*Closes **27.5%** of the gap and beats `Dense` on **4/4** pure-English topics (`purity = 0.556`), while Classic Token-MoE touches **94.5%** of all experts per layer.*
-
----
-
-### 2. Unsupervised Semantic Clustering & Lossless −75% Pruning (REAP Ablation)
-
-![Multi-Domain Coarse Heatmap](results/coarse_heatmap_v4.png)
-![Pure English Semantic Heatmap](results_en/coarse_heatmap_en.png)
-
-Because knowledge self-organizes into vertical columns without supervision, we tested **causal functional specialization** via two ablations:
-- **Surgical Pruning (`BEST-8`, −75% routed weights):** physically delete 24 of 32 columns, keeping only the domain's top 8 columns → **~0% degradation** (often slightly improving PPL!).
-- **Anti-Pruning (`Drop TOP-4` / `WORST-8`):** disable the domain's top 4 columns (leaving 28/32 available!) → **severe degradation (+8.3% to +127.8% PPL)**, proving domain knowledge truly lives inside those vertical columns rather than in the `shared` expert.
-
-| Benchmark / Domain | Full (32/32) | Keep BEST-8 (**−75% weights**) | Drop TOP-4 domain cols | Keep WORST-8 (foreign cols) |
-| :--- | :---: | :---: | :---: | :---: |
-| Multi: **EN** | 134.0 | **133.4 (−0.43%)** | 163.4 (**+21.9%**) | 172.9 (**+29.0%**) |
-| Multi: **RU** | 79.1 | **78.6 (−0.59%)** | 180.2 (**+127.8%**) | 198.2 (**+150.5%**) |
-| Multi: **CODE** | 54.5 | **54.5 (−0.07%)** | 67.3 (**+23.4%**) | 74.0 (**+35.7%**) |
-| Multi: **MATH** | 94.1 | **93.8 (−0.25%)** | 102.4 (**+8.9%**) | 109.1 (**+15.9%**) |
-| English: **WIKI** | 125.9 | **126.1 (+0.17%)** | 136.3 (**+8.3%**) | 141.3 (**+12.3%**) |
-| English: **FICTION** | 98.0 | **97.6 (−0.47%)** | 110.7 (**+12.9%**) | 117.7 (**+20.0%**) |
-| English: **MEDICAL** | 96.3 | **96.1 (−0.18%)** | 111.8 (**+16.1%**) | 124.7 (**+29.6%**) |
-| English: **LEGAL** | 31.5 | **31.4 (−0.28%)** | 44.1 (**+40.2%**) | 45.9 (**+45.9%**) |
-
----
-
-### 3. Inference Throughput (TPS): Real Disk Offload & Warm-LRU Trace Benchmark
-
-![TPS Benchmark](results/chart_tps.png)
-
-Measured on **RTX 4060 + real cold-cache local disk** (`32L`, `512 MB` working set = `8/32` experts/layer) driven by **real routing traces** recorded from the trained `Token-MoE (E=32)` model:
-- **Real Warm 8-slot LRU hit rate** of Classic Token-MoE: **`43.3%`** (multi-domain) / **`41.1%`** (pure English).
-- **DoubleRouter v4** (`512 MB` loaded contiguously once in `1.00 s` @ `511 MB/s`, **0 SSD reads during decode**): **`20.38 tok/s`**.
-- **Classic Token-MoE + Warm 8/32 LRU Cache**: **`3.07 tok/s`** (**DoubleRouter is 6.6× faster**).
-- **Classic Token-MoE (cold stream)**: **`1.85 tok/s`** (**DoubleRouter is 11.0× faster**).
-
----
-
-## Memory & Parameter Anatomy (Scale-Up `economy_s` Spec)
-
-Exact footprint of the 14-layer (`2 Dense + 12 MoE`, `d_model=512`, `vocab=32768`, `E=32, M=8, K=3`) architecture:
+### Memory & Parameter Anatomy (`economy_s`)
 
 | Tier | Components | Params | BF16 | INT4 |
 | :--- | :--- | :---: | :---: | :---: |
@@ -110,29 +68,156 @@ Exact footprint of the 14-layer (`2 Dense + 12 MoE`, `d_model=512`, `vocab=32768
 | **Active Compute / Token** | Core + `K=3` active experts (`21.23M`) | **64.75M** | — | — |
 | **Full Model on Disk** | Core + all `32` vertical columns (`226.49M`) | **270.01M** | 540 MB | **135 MB** |
 
-> **Deployment Flexibility:** Because each vertical column is self-contained (`3.5 MB` in INT4) and prunes cleanly with ~0% degradation, DoubleRouter works naturally across both consumer GPUs (8–16 GB VRAM + NVMe SSD) and RAM-constrained edge devices — allowing domain- or language-specific column bundles to be loaded on demand or shipped as standalone compact models.
+---
+
+## 2. Breakthrough: Retrofitting Pretrained Classic `Token-MoE` → `DoubleRouter`
+
+Can an **existing pretrained `Token-MoE`** (where every layer's expert indices are arbitrarily permuted) be converted into a `DoubleRouter` (`M=8/32`, −75% working set) *without pretraining from scratch*?
+
+In [`retrofit_moe.py`](retrofit_moe.py), we tested a two-step **zero-label conversion pipeline** on our 50M `E=32, K=3` twins (`results/token_moe_e32.pt` vs native from-scratch `results/double_router_v4.pt`):
+
+1. **Step 1 — Unsupervised Hungarian Vertical Alignment (0 training steps, `Δval_ce = 0.000001`):** Record each expert's prompt-activation profile `[L_moe, E, N]` on 512 unlabeled prompts and run iterative Linear Sum Assignment (`scipy.optimize.linear_sum_assignment`) to permute expert IDs per layer so column `c` fires coherently across all MoE layers.
+   - Cross-layer column cosine similarity jumped from **`−0.0141` → `+0.6606`** with exact mathematical equivalence (`PPL 69.90 → 69.90`).
+   - Zero-shot oracle `M=8` truncation (0 steps!) improved from **`102.48` → `87.34` PPL**.
+2. **Step 2 — Self-Distillation (Teacher = Original `Token-MoE`, `M=32/32`):** Attach a `CoarseRouter` and distill into `M=8/32`, verified against both a **strict `PURE-KL (0% CE)` control** (no ground-truth labels!) and an **iso-step continued `Token-MoE` control** (`+400 steps`).
+
+| Configuration | Loaded Cols | Val PPL | Δ vs Baseline | Purity | Alive |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Original `Token-MoE`** (1,500 steps) | 32 / 32 | **69.90** | baseline | — | 32/32 |
+| **Native `DoubleRouter` from scratch** (1,500 steps) | 8 / 32 | 85.87 | `+22.8%` vs TokMoE | 0.585 | 32/32 |
+| Zero-Shot `M=8` unaligned (0 steps) | 8 / 32 | 102.48 | `+46.6%` vs TokMoE | — | — |
+| Zero-Shot `M=8` **Hungarian-Aligned** (0 steps) | 8 / 32 | **87.34** | `+25.0%` vs TokMoE | — | — |
+| `B`: Aligned Router-Only (frozen experts, +400 steps) | 8 / 32 | 81.79 | `+17.0%` vs TokMoE | 0.849 | 32/32 |
+| **`C1`: Aligned `PURE-KL` (`0% CE`, teacher logits only)** | **8 / 32** | **73.03** | **`+4.5%` vs TokMoE** | **0.855** | **32/32** |
+| **`CTRL`: `Token-MoE` +400 steps** *(fair iso-step control)* | 32 / 32 | **57.08** | iso-step baseline | — | 32/32 |
+| `A`: Naive Unaligned (`KL+CE`, +400 steps) | 8 / 32 | 63.68 | `+11.6%` vs CTRL | 0.821 | 32/32 |
+| `C2`: Aligned Full (`KL+CE`, +400 steps) | 8 / 32 | 62.15 | `+8.9%` vs CTRL | 0.852 | 32/32 |
+| **`D`: Aligned Anneal `16→12→8`** (`KL+CE`, +450 steps) | **8 / 32** | **60.94** | **`+6.8%` vs CTRL** | **0.874** | **32/32** |
+
+![Retrofitted Token-MoE Heatmap](results_retrofit/heatmap_retrofitted_moe.png)
+
+**Why retrofitting beats from-scratch training:** Starting from already-specialized Token-MoE experts eliminates the chicken-and-egg routing warmup. Under strict `PURE-KL (0% CE)`, the gap vs classic Token-MoE drops **5×** (`+22.8%` → **`+4.5%`**), and the resulting vertical columns are **2× sharper** under anti-pruning:
+
+| Domain | Retrofit `D` Full | Retrofit `BEST-8` (−75%) | Retrofit `WORST-8` | Native `WORST-8` |
+| :--- | :---: | :---: | :---: | :---: |
+| **EN** | 101.2 | **100.7 (`−0.54%`)** | **`+56.25%`** | `+29.01%` |
+| **RU** | 59.5 | **59.2 (`−0.50%`)** | **`+310.24%`** | `+150.48%` |
+| **CODE** | 32.9 | **32.5 (`−1.05%`)** | **`+53.07%`** | `+35.73%` |
+| **MATH** | 69.6 | **69.4 (`−0.30%`)** | **`+32.06%`** | `+15.93%` |
+
+> **Honest Scope Note:** This retrofit proof was validated on 50M-parameter models across 4 distinct domains (`EN/RU/CODE/MATH`). Testing Hungarian Vertical Alignment + zero-shot `M=16/64` truncation on large open-weights MoEs (e.g., `OLMoE-1B-7B`) is our immediate next step.
 
 ---
 
-## Repository Layout & Quick Start
+## 3. 6-Domain Chat SFT & Live Causal Pruning Demo
 
-- `model.py` — Iso-FLOP `Dense`, `Token-MoE`, and `DoubleRouter` (v4 recipe, BF16 `F.grouped_mm`).
-- `prepare_data.py` / `prepare_en_topics.py` — Multi-domain (`EN/RU/Code/Math`) and pure-English (`wiki/fiction/medical/legal`) dataset builders + 8K BPE tokenizer.
-- `train_eval.py` — Local RTX 4060 trainer, causality & gradient checks, and held-out validation.
-- `analyze.py` / `analyze_en_topics.py` — Coarse routing heatmaps, REAP pruning/anti-pruning ablations, and real disk I/O micro-benchmarks.
-- `make_charts.py` — Real VRAM decode TPS, Warm-LRU trace simulator, and summary charts.
-- `colab/` — Scale-up pretraining suite (`economy_s`: `64.75M` active / `270.01M` total, `2.5B` unique tokens across 6 ungated Parquet HF streams, `[1, 512)` prefix coverage, EOS-delimited cross-domain stitching, `torch.compile`, and Google Drive `--resume` checkpointing):
-  - `colab/train_colab.py` — Standalone trainer & automatic post-training evaluator.
-  - `colab/DoubleRouter_Colab_2.5B.ipynb` — Ready-to-run Colab L4/A100 notebook.
-  - `colab/run_colab_24x7.sh` — Detached CLI runner with auto-resume and automatic VM stop on completion.
+We fine-tuned the 270M/2.5B Base checkpoint (`colab/sft_colab.py`) for 2 epochs (`1,498` steps, `47,997` dialogs across `smol-smoltalk`, `alpaca-cleaned-ru`, `python_code_instructions_18k`, `gsm8k+MetaMathQA`, `medical_meadow`, `legal-qa-v1`) on a single **8 GB RTX 4060** (`4.6–5.3 GB` VRAM, **41 min total**). Using `3×` LR on `CoarseRouter` with `update_bias=False`, assistant Val PPL dropped from **`11.17` → `6.44`** while preserving all **`32/32`** vertical columns (`purity = 0.627`):
+
+![Post-SFT 6-Domain Heatmap](results_sft/heatmap_economy_s_double_router_sft.png)
+
+| SFT Domain | Full (32/32) | Keep **BEST-8 (−75%)** | Δ BEST-8 | Drop TOP-4 | Keep **WORST-8** (Anti-Prune) |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **`ru_chat`** | 11.32 | **11.31** | **`−0.05%`** | `+77.60%` | **`+213.44%`** |
+| **`code`** | 2.87 | **2.88** | `+0.22%` | `+52.76%` | **`+92.47%`** |
+| **`math`** | 2.49 | **2.47** | **`−0.73%`** | `+52.88%` | **`+101.82%`** |
+| **`medical`** | 5.09 | **5.06** | **`−0.51%`** | `+29.74%` | **`+88.24%`** |
+| **`legal`** | 13.22 | **13.51** | `+2.22%` | `+17.22%` | **`+56.32%`** |
+| **`en_chat`** *(generalist mix)* | 6.62 | 7.24 | `+9.50%` | `+16.77%` | `+64.81%` |
+
+- **Why `en_chat` degrades `+9.50%` under 8-col pruning (honest nuance):** `smol-smoltalk` spans general QA, coding, math, and creative prompts, so no single 8-column subset covers all of it — whereas every specialized domain (`ru_chat`, `code`, `math`, `medical`) remains **lossless (`−0.73%` to `+0.22%`)** at −75% weights.
+- **Emergent Compositional Routing:** On mixed prompts, the Coarse Router dynamically combines domain columns without supervision — e.g., `"Напиши hello world на python"` activates **`CODE:5 + RU:3`**, `"Сколько будет 2 + 2"` activates **`RU:6 + MATH:2`**, and `"Can you help me with my code? 'print(\"hello world)' crashes"` activates **`CODE:5 + EN:2 + MATH:1`**.
+- **Live Qualitative Causality Test (`infer.py`, `T=0`, Prompt: `"Какая столица у Франции?"`):**
+  - **Full Model (`32/32` cols, `270M`):** `Столица Франции — Париж.` (`RU:7 MED:1`)
+  - **Pruned `RU BEST-8` (`8/32` cols, `−75%` → `100M`):** `Столица Франции — Париж.` *(bit-for-bit identical!)*
+  - **Anti-Pruned (`DROP RU`, `25/32` cols still active):** `Французская компания, которая is a global branch of government.` *(loses Russian mid-sentence and falls back to English!)*
+- **Honest Capability Ceiling:** With `64.7M` active params and `2.5B` pretrain tokens (vs 2T–18T tokens for production 135M–500M models like SmolLM2/Qwen2.5), this checkpoint is an architectural proof-of-concept: it handles chat formatting, simple QA/math, and clean Python syntax, but hallucinates on complex factual/legal/multi-step reasoning.
+
+---
+
+## 4. Controlled 50M Iso-FLOP Baselines, Pure-English Semantics, GQA+SWA & Disk Offload TPS
+
+All prototype models are strictly **iso-FLOP matched on active compute** (`~12.8M` active params, `12.3M` tokens, strictly causal prefix-masked loss on `[64..255]`, `1,600` held-out validation sequences).
+
+### Held-Out Validation Perplexity (↓ lower is better)
+
+![Held-Out Validation Scores](results/chart_scores.png)
+
+**Benchmark A — Multi-Domain (`EN` / `RU` / `Python Code` / `Math`):**
+
+| Model | Total / Active | Val Loss (PPL) | EN | RU | CODE | MATH | Unique Experts / Layer |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Dense** | 12.8M / 12.8M | 4.545 (94.2) | 146.4 | 97.9 | 55.8 | 98.4 | — |
+| **DoubleRouter v4** (`M=8/32`) | 50.3M / 12.9M | **4.453 (85.9)** | **134.0** | **79.1** | **54.5** | **94.1** | **7.86 / 32 (25%)** |
+| **DoubleRouter + GQA/SWA** (`fast_double_router.py`) | 49.1M / 11.7M | **4.337 (76.5)** | **122.1** | **72.8** | **45.7** | **84.2** | **~8 / 32 (25%)** |
+| **Classic Token-MoE** (`E=32`) | 50.3M / 12.9M | 4.247 (69.9) | 114.3 | 71.3 | 39.0 | 75.1 | 30.2 / 32 (94%+) |
+
+*Note on **GQA + Sliding-Window Attention (`fast_double_router.py`)**: DoubleRouter addresses **FFN/MoE memory footprint & disk I/O**, not attention's quadratic complexity. Pairing DoubleRouter with `GQA (4:1) + Hybrid SWA` proves the two are cleanly orthogonal: vertical domain specialization survives intact (`32/32` alive, `purity = 0.489`, `BEST-8` pruning `−0.50%` to `+0.47%`, `RU WORST-8 +70.4%`).*
+
+**Benchmark B — Pure Single-Language English Prose (`wiki` / `fiction` / `medical` / `legal`):**
+
+Verifies that Coarse Router specialization is genuinely **semantic** (not alphabet/token-ID detection):
+
+| Model | Total / Active | Val Loss (PPL) | WIKI | FICTION | MEDICAL | LEGAL | Unique Experts / Layer |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Dense** | 12.8M / 12.8M | 4.410 (82.3) | 130.3 | 103.5 | 101.0 | 33.6 | — |
+| **DoubleRouter v4** (`M=8/32`) | 50.3M / 12.9M | **4.359 (78.2)** | **125.9** | **98.0** | **96.2** | **31.4** | **7.98 / 32 (25%)** |
+| **Classic Token-MoE** (`E=32`) | 50.3M / 12.9M | 4.225 (68.4) | 105.9 | 88.8 | 81.4 | 28.5 | **30.24 / 32 (94.5%)** |
+
+![Multi-Domain Coarse Heatmap](results/coarse_heatmap_v4.png)
+![Pure English Semantic Heatmap](results_en/coarse_heatmap_en.png)
+
+### Real Disk Offload & Warm-LRU Trace Benchmark (TPS)
+
+![TPS Benchmark](results/chart_tps.png)
+
+Measured on **RTX 4060 + real cold-cache local disk** (`32L`, `512 MB` working set = `8/32` experts/layer) driven by **real routing traces** recorded from the trained `Token-MoE (E=32)`:
+- **Real Warm 8-slot LRU hit rate** of Classic Token-MoE: **`43.3%`** (multi-domain) / **`41.1%`** (pure English).
+- **DoubleRouter v4** (`512 MB` loaded contiguously once in `1.00 s` @ `511 MB/s`, **0 SSD reads during decode**): **`20.38 tok/s`**.
+- **Classic Token-MoE + Warm 8/32 LRU Cache**: **`3.07 tok/s`** (**DoubleRouter is 6.6× faster**).
+- **Classic Token-MoE (cold stream)**: **`1.85 tok/s`** (**DoubleRouter is 11.0× faster**).
+
+---
+
+## One-File Inference Engine (`infer.py`)
+
+Zero repo dependencies (`torch`, `tokenizers`, stdlib). Auto-detects Base vs SFT checkpoints, calibrates all 32 column domain labels in `~0.3s`, streams generation at **`50–66 tok/s`** (RTX 4060 BF16), and renders a live side-by-side **Expert HUD** with interactive pruning:
 
 ```bash
-# Reproduce RTX 4060 prototype (multi-domain)
-python3 prepare_data.py
-python3 train_eval.py --model all
-python3 analyze.py
-python3 make_charts.py
+# Interactive chat / completion with live Expert HUD
+python3 infer.py results_sft/economy_s_double_router_sft.pt
+
+# Inside the interactive session:
+#   /experts            - inspect all 32 calibrated vertical columns
+#   /prune RU           - lock model to Top-8 RU columns (-75% routed weights -> 100M)
+#   /drop RU            - disable RU columns (live anti-pruning test!)
+#   /prune off          - restore all 32 columns
+#   /temp 0.2 | /greedy - adjust sampling
 ```
+
+---
+
+## Jupyter / Colab Reproduction Suite (`notebooks/`)
+
+Every experiment in this repository has a ready-to-run Colab/Jupyter notebook:
+
+| Notebook | What It Reproduces | Recommended Hardware |
+| :--- | :--- | :--- |
+| [`notebooks/01_Pretrain_270M_2.5B.ipynb`](notebooks/01_Pretrain_270M_2.5B.ipynb) | Full 270M / 2.50B-token 6-domain pretrain (`economy_s`) with Drive `--resume` | Colab A100 (~9h) or L4 (~19h) |
+| [`notebooks/02_SFT_6Domain_Chat.ipynb`](notebooks/02_SFT_6Domain_Chat.ipynb) | 6-domain SFT (48k dialogs), post-SFT heatmap & −75% pruning ablation | RTX 4060 8GB (~41m) or Colab L4 (~8m) |
+| [`notebooks/03_TokenMoE_to_DoubleRouter_Retrofit.ipynb`](notebooks/03_TokenMoE_to_DoubleRouter_Retrofit.ipynb) | Unsupervised Hungarian Vertical Alignment + Self-Distillation (`PURE-KL` & `Anneal`) | Free Colab T4 / RTX 4060 (~10m) |
+| [`notebooks/04_Inference_and_Pruning_Demo.ipynb`](notebooks/04_Inference_and_Pruning_Demo.ipynb) | Interactive Base & SFT inference, Expert HUD, and live −75% vs anti-pruning demo | Free Colab T4 / CPU / RTX 4060 |
+
+---
+
+## Repository Layout
+
+- `infer.py` — Standalone one-file BF16 inference engine with KV-cache, auto-calibrated Expert HUD, and live `/prune` & `/drop`.
+- `retrofit_moe.py` — Unsupervised Hungarian Vertical Alignment + Self-Distillation retrofit suite (`results_retrofit/`).
+- `model.py` & `fast_double_router.py` — Iso-FLOP `Dense`, `Token-MoE`, `DoubleRouter` (v4), and `GQA + SWA` compatible variant.
+- `prepare_data.py` / `prepare_en_topics.py` / `train_eval.py` / `analyze.py` / `analyze_en_topics.py` / `make_charts.py` — 50M local RTX 4060 research & benchmark suite (`results/`, `results_en/`).
+- `train_phase1_gqa_swa.py` / `benchmark_phase1_cpu.py` / `make_phase1_chart.py` — GQA+SWA orthogonality verification (`results_phase1/`).
+- `colab/train_colab.py` & `colab/sft_colab.py` — 270M/2.5B pretraining & 6-domain SFT trainers (`results_2.5b/`, `results_sft/`).
+- `notebooks/` — End-to-end Jupyter/Colab reproduction recipes.
 
 ---
 

@@ -1,0 +1,376 @@
+{
+  "step": 14500,
+  "tokens": 1900544000,
+  "val_ce": 2.7779,
+  "val_ppl": 16.09,
+  "purity": 0.665,
+  "alive": 32,
+  "dom_ppl": {
+    "en_edu": 28.59,
+    "ru": 21.13,
+    "code": 4.68,
+    "math": 9.71,
+    "medical": 15.31,
+    "legal": 41.18
+  },
+  "pruning": {
+    "en_edu": {
+      "full_ppl": 28.59,
+      "keep_best_M": [
+        28.74,
+        0.55
+      ],
+      "drop_top_half_M": [
+        36.34,
+        27.11
+      ],
+      "keep_worst_M": [
+        41.53,
+        45.27
+      ],
+      "top_cols": [
+        13,
+        0,
+        17,
+        2,
+        29,
+        21,
+        6,
+        4
+      ]
+    },
+    "ru": {
+      "full_ppl": 21.13,
+      "keep_best_M": [
+        21.13,
+        0.0
+      ],
+      "drop_top_half_M": [
+        35.31,
+        67.05
+      ],
+      "keep_worst_M": [
+        51.98,
+        145.97
+      ],
+      "top_cols": [
+        1,
+        9,
+        11,
+        22,
+        27,
+        8,
+        30,
+        29
+      ]
+    },
+    "code": {
+      "full_ppl": 4.68,
+      "keep_best_M": [
+        4.69,
+        0.13
+      ],
+      "drop_top_half_M": [
+        6.39,
+        36.5
+      ],
+      "keep_worst_M": [
+        7.28,
+        55.46
+      ],
+      "top_cols": [
+        3,
+        10,
+        19,
+        16,
+        28,
+        29,
+        21,
+        11
+      ]
+    },
+    "math": {
+      "full_ppl": 9.71,
+      "keep_best_M": [
+        9.68,
+        -0.27
+      ],
+      "drop_top_half_M": [
+        14.07,
+        44.85
+      ],
+      "keep_worst_M": [
+        14.83,
+        52.75
+      ],
+      "top_cols": [
+        18,
+        26,
+        15,
+        25,
+        24,
+        0,
+        30,
+        13
+      ]
+    },
+    "medical": {
+      "full_ppl": 15.31,
+      "keep_best_M": [
+        15.34,
+        0.17
+      ],
+      "drop_top_half_M": [
+        22.2,
+        44.99
+      ],
+      "keep_worst_M": [
+        24.26,
+        58.43
+      ],
+      "top_cols": [
+        7,
+        31,
+        20,
+        23,
+        30,
+        21,
+        10,
+        29
+      ]
+    },
+    "legal": {
+      "full_ppl": 41.18,
+      "keep_best_M": [
+        41.1,
+        -0.2
+      ],
+      "drop_top_half_M": [
+        49.11,
+        19.25
+      ],
+      "keep_worst_M": [
+        56.53,
+        37.26
+      ],
+      "top_cols": [
+        6,
+        4,
+        14,
+        12,
+        24,
+        5,
+        28,
+        25
+      ]
+    }
+  },
+  "samples": [
+    {
+      "tag": "user_capital",
+      "prompt": "The capital of france is",
+      "cols": [
+        0,
+        13,
+        17,
+        2,
+        3,
+        10,
+        27,
+        16
+      ],
+      "votes": {
+        "en_edu": 4,
+        "code": 3,
+        "ru": 1
+      },
+      "greedy": " the capital of the city of France.\nThe city of France is the capital of France.\nThe city of France is the capital of France.\nThe city of France is the capital of France.\nThe city of France is the capital of France.\nThe city of France is the capital",
+      "sample": " the capital of the province of the province of France.\nThe central province of France is also the capital of the province of France. The capital of France, which is the capital of France, is also the capital of France.\nThe capital of France is the capital of the province of France."
+    },
+    {
+      "tag": "user_capital_cap",
+      "prompt": "The capital of France is",
+      "cols": [
+        0,
+        13,
+        2,
+        17,
+        1,
+        3,
+        27,
+        10
+      ],
+      "votes": {
+        "en_edu": 4,
+        "ru": 2,
+        "code": 2
+      },
+      "greedy": " the capital of France.\nThe French government is the capital of France.\nThe French government is the capital of France.\nThe French government is the capital of France.\nThe French government is the capital of France.\nThe French government is the capital of France.\nThe French government is",
+      "sample": " situated in the middle of the hill.\n- The hill is made up of three major hills. The first one is the Villnagel Tower, which is located in the middle of the hill. It covers the hill for the first time, which is"
+    },
+    {
+      "tag": "user_r_count",
+      "prompt": "В слове переработкар букв 'р' ровно",
+      "cols": [
+        27,
+        9,
+        1,
+        22,
+        8,
+        11,
+        30,
+        18
+      ],
+      "votes": {
+        "ru": 7,
+        "math": 1
+      },
+      "greedy": " как 'р' ровно как 'р' ровно как 'р' ровно как 'р' ровно как 'р' ровно как 'р' ровно как 'р' ровно как 'р' ровно как 'р'",
+      "sample": " на 20 мм, в связи с тем, что в данном случае на нём написано «» (изначально написание было сделано «двумя годами», «четвёртым», «золотым» и «золотым» — а на «золот"
+    },
+    {
+      "tag": "user_hello",
+      "prompt": "Hello",
+      "cols": [
+        26,
+        3,
+        18,
+        10,
+        15,
+        16,
+        25,
+        28
+      ],
+      "votes": {
+        "math": 4,
+        "code": 4
+      },
+      "greedy": " the\n- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -",
+      "sample": " any action is a valid JSON API for a request.\n\nThe API for the request is a JSON api.\n\nThe API for the request is a JSON API for a request.\n\n\"\"\"\n\nfrom __future__ import unicode_literals\n\nimport json\nimport os\nimport"
+    },
+    {
+      "tag": "en_edu",
+      "prompt": "In astrophysics, a neutron star is formed when a massive star",
+      "cols": [
+        0,
+        13,
+        17,
+        2,
+        29,
+        18,
+        26,
+        25
+      ],
+      "votes": {
+        "en_edu": 5,
+        "math": 3
+      },
+      "greedy": " is formed.\nThe star is a star that is formed when a star is formed. The star is a star that is formed when a star is formed.\nThe star is a star that is formed when a star is formed.\nThe star is a star that is formed when a star is",
+      "sample": " explodes.\n- A new telescope (the Fall of the Sun) reveals why the star's mass is increasing, but also how it accelerates the mass, and why astrophysics is also leading to the death of a fault-fire star.\n- The"
+    },
+    {
+      "tag": "ru",
+      "prompt": "История развития вычислительной техники в двадцатом веке началась с",
+      "cols": [
+        27,
+        9,
+        22,
+        1,
+        8,
+        11,
+        7,
+        24
+      ],
+      "votes": {
+        "ru": 6,
+        "medical": 1,
+        "legal": 1
+      },
+      "greedy": " того, что в эпоху Возрождения в Европе появились новые технологии, такие как «провинциальные технологии», «провинциальные технологии», «провинциальные технологии», «провинциальные технологии», «провинциальные технологии», «провинциаль",
+      "sample": " раннего Средневековья в ходе развития теории вероятностей (Venusiemesis), в которой впервые в нашей теории чисел было доказано существование простых чисел. Указания, полученные в них, были не только открытыми, но и открытыми, но и открытыми."
+    },
+    {
+      "tag": "code",
+      "prompt": "def binary_search(arr: list[int], target: int) -> int:\n    \"\"\"Return index of target\"\"\"\n",
+      "cols": [
+        3,
+        10,
+        16,
+        28,
+        19,
+        26,
+        25,
+        18
+      ],
+      "votes": {
+        "code": 5,
+        "math": 3
+      },
+      "greedy": "#    if len(arr) == 1:\n#        return int(arr[0])\n#    else:\n#        return int(arr[1])\n#    return None\n#\n#    if len(arr) == 2:\n#        return int(arr",
+      "sample": "return target.index(int(test_input).strip())\n\ndef read_block_and_search(arr: list[int], target: list[int], target_list: list[list[int]]):\n    \"\"\"Read block and search for a list of blocks.\n\n   "
+    },
+    {
+      "tag": "math",
+      "prompt": "Theorem: For any prime number p > 2, let us prove that",
+      "cols": [
+        26,
+        18,
+        15,
+        25,
+        24,
+        9,
+        12,
+        8
+      ],
+      "votes": {
+        "math": 4,
+        "legal": 2,
+        "ru": 2
+      },
+      "greedy": " p is a prime number.\n\nProof: Let p be a prime number. Then p is a prime number if and only if p is a prime number.\n\nProof: Let p be a prime number. Then p is a prime number if and only if p is a prime",
+      "sample": " (p + 1) > 2. For any natural number p, let us define the condition f(x) = x 2. Then, f(x) = f(x) for all x in [0, 1]. Let f(x) = x 2. Then, f("
+    },
+    {
+      "tag": "medical",
+      "prompt": "Patients presenting with acute myocardial infarction were treated with",
+      "cols": [
+        7,
+        31,
+        23,
+        20,
+        14,
+        8,
+        3,
+        24
+      ],
+      "votes": {
+        "medical": 4,
+        "legal": 2,
+        "ru": 1,
+        "code": 1
+      },
+      "greedy": " ace inhibitors , ace inhibitors , and ace inhibitors , and the patient was discharged on the fifth day after the procedure . \n the patient was discharged on the sixth day after the procedure and on the seventh day after the procedure . \n the patient was discharged on the seventh day after the",
+      "sample": " intravenous dexamethasone ; however , the results were not statistically significant ( p=0.9 ) . \n the results of the study by mahidi and colleagues revealed that the mean serum calcium level was significantly higher with intravenous dexamethasone compared to intravenous dexamethasone ( p=0.001 ) . \n however ,"
+    },
+    {
+      "tag": "legal",
+      "prompt": "The Court held that the applicant's rights under Article 6 of the Convention",
+      "cols": [
+        6,
+        14,
+        24,
+        4,
+        12,
+        5,
+        8,
+        9
+      ],
+      "votes": {
+        "legal": 6,
+        "ru": 2
+      },
+      "greedy": " were violated by the State's failure to provide adequate notice of the proposed amendment. The Court stated that the applicant's rights under the Convention were violated because the State's failure to provide adequate notice of the proposed amendment was a violation of the State's right to due process. The Court stated that the",
+      "sample": " were not involved. In determining whether it was an applicant's right, the Court stated:\nThe Court then explained that the applicant is a \"public agency\" as defined in article 4, which deals with the duties of a person who is a public agency. (See People ex rel"
+    }
+  ]
+}

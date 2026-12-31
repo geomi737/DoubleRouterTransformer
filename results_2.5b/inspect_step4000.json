@@ -1,0 +1,380 @@
+{
+  "step": 4000,
+  "tokens": 524288000,
+  "val_ce": 3.279,
+  "val_ppl": 26.55,
+  "purity": 0.611,
+  "alive": 32,
+  "dom_ppl": {
+    "en_edu": 46.72,
+    "ru": 37.91,
+    "code": 7.05,
+    "math": 15.28,
+    "medical": 23.63,
+    "legal": 77.71
+  },
+  "pruning": {
+    "en_edu": {
+      "full_ppl": 46.72,
+      "keep_best_M": [
+        46.53,
+        -0.41
+      ],
+      "drop_top_half_M": [
+        53.15,
+        13.76
+      ],
+      "keep_worst_M": [
+        58.47,
+        25.15
+      ],
+      "top_cols": [
+        13,
+        0,
+        2,
+        17,
+        29,
+        25,
+        14,
+        31
+      ]
+    },
+    "ru": {
+      "full_ppl": 37.91,
+      "keep_best_M": [
+        37.93,
+        0.06
+      ],
+      "drop_top_half_M": [
+        50.95,
+        34.4
+      ],
+      "keep_worst_M": [
+        62.86,
+        65.81
+      ],
+      "top_cols": [
+        9,
+        22,
+        27,
+        1,
+        8,
+        11,
+        17,
+        2
+      ]
+    },
+    "code": {
+      "full_ppl": 7.05,
+      "keep_best_M": [
+        7.05,
+        -0.01
+      ],
+      "drop_top_half_M": [
+        9.15,
+        29.86
+      ],
+      "keep_worst_M": [
+        9.14,
+        29.62
+      ],
+      "top_cols": [
+        3,
+        10,
+        28,
+        16,
+        19,
+        23,
+        29,
+        22
+      ]
+    },
+    "math": {
+      "full_ppl": 15.28,
+      "keep_best_M": [
+        15.27,
+        -0.1
+      ],
+      "drop_top_half_M": [
+        19.29,
+        26.21
+      ],
+      "keep_worst_M": [
+        19.67,
+        28.74
+      ],
+      "top_cols": [
+        15,
+        18,
+        25,
+        26,
+        17,
+        2,
+        19,
+        0
+      ]
+    },
+    "medical": {
+      "full_ppl": 23.63,
+      "keep_best_M": [
+        23.65,
+        0.07
+      ],
+      "drop_top_half_M": [
+        30.7,
+        29.92
+      ],
+      "keep_worst_M": [
+        31.4,
+        32.89
+      ],
+      "top_cols": [
+        7,
+        23,
+        31,
+        20,
+        17,
+        2,
+        11,
+        13
+      ]
+    },
+    "legal": {
+      "full_ppl": 77.71,
+      "keep_best_M": [
+        76.65,
+        -1.35
+      ],
+      "drop_top_half_M": [
+        86.38,
+        11.17
+      ],
+      "keep_worst_M": [
+        91.08,
+        17.21
+      ],
+      "top_cols": [
+        14,
+        24,
+        12,
+        6,
+        5,
+        15,
+        26,
+        2
+      ]
+    }
+  },
+  "samples": [
+    {
+      "tag": "user_capital",
+      "prompt": "The capital of france is",
+      "cols": [
+        0,
+        13,
+        16,
+        10,
+        1,
+        11,
+        9,
+        4
+      ],
+      "votes": {
+        "en_edu": 2,
+        "code": 2,
+        "ru": 3,
+        "legal": 1
+      },
+      "greedy": "#!/usr/bin/python.#!/usr/bin/python.py\n\n### Presentation\n\nAverage of the following:\n\nAverage of the following:\n\nAverage of the following:\n\nAverage of the following:\n\nAverage of the following",
+      "sample": "lie,INFO, or LIVIFARM.from.GlobalError(\"GlobalError\" on this page: \" + str(f) + 1) - 4 )\n\n# The difference of the sum of the digits of the preceding digits is shown in the figure below."
+    },
+    {
+      "tag": "user_capital_cap",
+      "prompt": "The capital of France is",
+      "cols": [
+        0,
+        13,
+        11,
+        2,
+        1,
+        8,
+        9,
+        16
+      ],
+      "votes": {
+        "en_edu": 3,
+        "ru": 4,
+        "code": 1
+      },
+      "greedy": "#!/usr/bin/python_file_name_1.#!/usr/bin/python_file_name_1.py\n\n## What is the difference between the two?\n\n## What is the difference between the two?\n\n## What is the difference between the two?",
+      "sample": "ulp( because of the same thing as the original author in the code, or as a result of the accident.ora = 1\n\n## The square of the result of the formula is\n\nThe square of the result are multiplied by the square of the result\n\n## The square of"
+    },
+    {
+      "tag": "user_r_count",
+      "prompt": "В слове переработкар букв 'р' ровно",
+      "cols": [
+        8,
+        9,
+        27,
+        22,
+        1,
+        11,
+        16,
+        5
+      ],
+      "votes": {
+        "ru": 6,
+        "code": 1,
+        "legal": 1
+      },
+      "greedy": "                                                            ",
+      "sample": "  д.                                                         "
+    },
+    {
+      "tag": "user_hello",
+      "prompt": "Hello",
+      "cols": [
+        10,
+        28,
+        19,
+        25,
+        16,
+        3,
+        15,
+        18
+      ],
+      "votes": {
+        "code": 5,
+        "math": 3
+      },
+      "greedy": "from#!/from#!/from#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/#!/",
+      "sample": "ororororororororororor\nor perhaps the name of the name of the name of the name of an ordinal code to which the name of the ordinal code is given.mentally.ly, it is not possible to say, that the name of the ord"
+    },
+    {
+      "tag": "en_edu",
+      "prompt": "In astrophysics, a neutron star is formed when a massive star",
+      "cols": [
+        0,
+        13,
+        23,
+        8,
+        31,
+        7,
+        11,
+        20
+      ],
+      "votes": {
+        "en_edu": 2,
+        "medical": 4,
+        "ru": 2
+      },
+      "greedy": " is formed.#!/usr/bin/env.pyr.kidney.edu/~dila/dila/dila/dila/dila/dila/dila/dila/dila/dila/",
+      "sample": " is located at the scene of a crime scene.ления, которые он называл «Аристанским».\n#!/usr/bin/env/SLPPPPPPPPPPPPPPPPPPPPPPPPPPPP"
+    },
+    {
+      "tag": "ru",
+      "prompt": "История развития вычислительной техники в двадцатом веке началась с",
+      "cols": [
+        8,
+        9,
+        1,
+        11,
+        22,
+        27,
+        23,
+        20
+      ],
+      "votes": {
+        "ru": 6,
+        "medical": 2
+      },
+      "greedy": " начала XX века.#!/usr/bin/python_id_id_id_id_id_id_id_id_id_id_id_id_id_id_id_id_id_id_id_id_id_id_id_id_id",
+      "sample": " начала Второй мировой войны.ronchamps. oder ( ) the mean of the number of days of the first person has the same as the mean of the numbers of days of the first person. the difference of the mean of the number of days of the third person with the same number of days"
+    },
+    {
+      "tag": "code",
+      "prompt": "def binary_search(arr: list[int], target: int) -> int:\n    \"\"\"Return index of target\"\"\"\n",
+      "cols": [
+        3,
+        16,
+        10,
+        18,
+        15,
+        28,
+        26,
+        25
+      ],
+      "votes": {
+        "code": 4,
+        "math": 4
+      },
+      "greedy": "\ndef main():\n    \"\"\"Return the main() function\"\"\"\n    print(str(sys.argv[1:]))\n    print(str(sys.argv[2:]))\n    print(str(sys.argv[3:]))\n    print(str(sys.argv[3:]))",
+      "sample": "\ndef main(argv):\n    parser = optparse.OptionParser(usage='yes')\n    parser.add_option('-c', '--help', action='store_true', dest=\"help\", help='Use the program, or use the program', help='Absolute path to"
+    },
+    {
+      "tag": "math",
+      "prompt": "Theorem: For any prime number p > 2, let us prove that",
+      "cols": [
+        18,
+        25,
+        26,
+        15,
+        6,
+        16,
+        24,
+        11
+      ],
+      "votes": {
+        "math": 4,
+        "legal": 2,
+        "code": 1,
+        "ru": 1
+      },
+      "greedy": " the sum of the squares of the squares of the squares of the squares of the squares of the squares of the squares of the squares of the squares of the squares of the squares of the squares of the squares of the squares of the squares of the squares of the squares of the squares of the squares of",
+      "sample": " the following statement is true: e.our choice is very important for the purposes of this section.#include<s-python.h>\n\nimport sys\nimport zip.move\n\nfrom tlib import TestTool\n\nfrom pip.hazard import ("
+    },
+    {
+      "tag": "medical",
+      "prompt": "Patients presenting with acute myocardial infarction were treated with",
+      "cols": [
+        23,
+        31,
+        7,
+        20,
+        24,
+        14,
+        8,
+        12
+      ],
+      "votes": {
+        "medical": 4,
+        "legal": 3,
+        "ru": 1
+      },
+      "greedy": " the same dose of the same dose of the same dose of the same dose of the same dose of the same dose of the same dose of the same dose of the same dose of the same dose of the same dose of the same dose of the same dose of the same dose of the same dose of",
+      "sample": " the same protocols in the protocol of the same protocols but without the exception of a similar protocol . \nSUPREME COURT OF ARIZONA En Banc STATE OF ARIZONA, Arizona Supreme Court ) No. CV-97-0135-PR Petitioner, ) ) Court of Appeals ) No. CV"
+    },
+    {
+      "tag": "legal",
+      "prompt": "The Court held that the applicant's rights under Article 6 of the Convention",
+      "cols": [
+        24,
+        14,
+        12,
+        5,
+        23,
+        16,
+        6,
+        11
+      ],
+      "votes": {
+        "legal": 5,
+        "medical": 1,
+        "code": 1,
+        "ru": 1
+      },
+      "greedy": "al Code of the United States,#!/usr/bin/python-licenses/LICENSE-2.#!/usr/bin/python-licenses/LICENSE-2.0\n\n\"\"\"\n\nimport re\nimport re\nimport re\nimport re\nimport re\nimport re\nimport re\n",
+      "sample": "al Code of the United States,import itfrom as time as possible, and\n\n#\n\n#\n\n#\n\n#\n\n#\n\n#\n\n#\n\n#\n\n#\n\n#\n\n#\n\n#\n\n#\n\n#\n\n"
+    }
+  ]
+}

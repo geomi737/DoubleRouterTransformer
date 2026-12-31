@@ -1,0 +1,376 @@
+{
+  "step": 6500,
+  "tokens": 851968000,
+  "val_ce": 3.0823,
+  "val_ppl": 21.81,
+  "purity": 0.645,
+  "alive": 32,
+  "dom_ppl": {
+    "en_edu": 37.9,
+    "ru": 29.4,
+    "code": 5.84,
+    "math": 12.67,
+    "medical": 19.76,
+    "legal": 66.08
+  },
+  "pruning": {
+    "en_edu": {
+      "full_ppl": 37.9,
+      "keep_best_M": [
+        38.07,
+        0.47
+      ],
+      "drop_top_half_M": [
+        45.53,
+        20.14
+      ],
+      "keep_worst_M": [
+        50.74,
+        33.89
+      ],
+      "top_cols": [
+        0,
+        13,
+        17,
+        2,
+        21,
+        29,
+        25,
+        15
+      ]
+    },
+    "ru": {
+      "full_ppl": 29.4,
+      "keep_best_M": [
+        29.39,
+        -0.01
+      ],
+      "drop_top_half_M": [
+        46.25,
+        57.34
+      ],
+      "keep_worst_M": [
+        56.6,
+        92.54
+      ],
+      "top_cols": [
+        9,
+        11,
+        8,
+        22,
+        27,
+        1,
+        20,
+        7
+      ]
+    },
+    "code": {
+      "full_ppl": 5.84,
+      "keep_best_M": [
+        5.84,
+        0.01
+      ],
+      "drop_top_half_M": [
+        8.07,
+        38.28
+      ],
+      "keep_worst_M": [
+        8.05,
+        37.88
+      ],
+      "top_cols": [
+        3,
+        10,
+        28,
+        16,
+        19,
+        20,
+        7,
+        9
+      ]
+    },
+    "math": {
+      "full_ppl": 12.67,
+      "keep_best_M": [
+        12.7,
+        0.2
+      ],
+      "drop_top_half_M": [
+        17.14,
+        35.25
+      ],
+      "keep_worst_M": [
+        17.34,
+        36.82
+      ],
+      "top_cols": [
+        15,
+        18,
+        25,
+        26,
+        0,
+        7,
+        10,
+        16
+      ]
+    },
+    "medical": {
+      "full_ppl": 19.76,
+      "keep_best_M": [
+        19.85,
+        0.45
+      ],
+      "drop_top_half_M": [
+        27.93,
+        41.36
+      ],
+      "keep_worst_M": [
+        27.82,
+        40.82
+      ],
+      "top_cols": [
+        7,
+        31,
+        20,
+        23,
+        11,
+        5,
+        10,
+        24
+      ]
+    },
+    "legal": {
+      "full_ppl": 66.08,
+      "keep_best_M": [
+        64.91,
+        -1.76
+      ],
+      "drop_top_half_M": [
+        73.39,
+        11.07
+      ],
+      "keep_worst_M": [
+        78.39,
+        18.64
+      ],
+      "top_cols": [
+        24,
+        6,
+        12,
+        14,
+        4,
+        5,
+        10,
+        15
+      ]
+    }
+  },
+  "samples": [
+    {
+      "tag": "user_capital",
+      "prompt": "The capital of france is",
+      "cols": [
+        0,
+        13,
+        26,
+        18,
+        25,
+        17,
+        15,
+        2
+      ],
+      "votes": {
+        "en_edu": 4,
+        "math": 4
+      },
+      "greedy": " a part of the world.\nThe capital of the capital of the capital of the capital of the capital of the capital of the capital of the capital of the capital of the capital of the capital of the capital of the capital of the capital of the capital of the capital of the capital of the capital",
+      "sample": " an important part of the life of the people. Financial institutions provide financial resources to help people who have earned a salary in the United States, such as debt, insurance and lending, while providing financial resources to help people with financial difficulties.\nA Brief History of Fin"
+    },
+    {
+      "tag": "user_capital_cap",
+      "prompt": "The capital of France is",
+      "cols": [
+        0,
+        13,
+        26,
+        18,
+        17,
+        25,
+        2,
+        21
+      ],
+      "votes": {
+        "en_edu": 5,
+        "math": 3
+      },
+      "greedy": " a member of the British Empire.\nThe British Empire was a major part of the British Empire. The British Empire was a major part of the British Empire. The British Empire was a major part of the British Empire. The British Empire was a major part of the British Empire. The British Empire was",
+      "sample": " in a position of disappointment of the king.\nThe most important part of the British Empire is the government of the West in the year 1783–18. The government of the West is a part of the British Empire and the British Empire is also a part of the British Empire. The"
+    },
+    {
+      "tag": "user_r_count",
+      "prompt": "В слове переработкар букв 'р' ровно",
+      "cols": [
+        9,
+        27,
+        8,
+        22,
+        1,
+        11,
+        5,
+        24
+      ],
+      "votes": {
+        "ru": 6,
+        "legal": 2
+      },
+      "greedy": " ровно ровно ровно ровно ровно ровно ровно ровно ровно ровно ровно ровно ровно ровно ровно ровно ровно ровно ровно ровно",
+      "sample": "  — строки,  — в русском языке.\n\nВарианты и наименования \nЕдиная энциклопедия\n\nМатематические понятия \n «Нижегородловые» — советский, украинский, польский, российский, украинский,"
+    },
+    {
+      "tag": "user_hello",
+      "prompt": "Hello",
+      "cols": [
+        18,
+        10,
+        15,
+        25,
+        3,
+        26,
+        16,
+        28
+      ],
+      "votes": {
+        "math": 4,
+        "code": 4
+      },
+      "greedy": "\n the\n\n### The\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe\n\nThe",
+      "sample": "\n дни (в возрасте его женил) за дважды на пост.\n\nМинистры \nКракт за «Министры» на своей работе с Джона Уильямф () не был за большой раз, в октябре 19 лет. Гусель деб"
+    },
+    {
+      "tag": "en_edu",
+      "prompt": "In astrophysics, a neutron star is formed when a massive star",
+      "cols": [
+        0,
+        13,
+        18,
+        26,
+        25,
+        15,
+        7,
+        31
+      ],
+      "votes": {
+        "en_edu": 2,
+        "math": 4,
+        "medical": 2
+      },
+      "greedy": " is dropped from the Sun. The star is then dropped from the Sun. The star is then dropped from the Sun. The star is then dropped from the Sun. The star is then dropped from the Sun. The star is then dropped from the Sun. The star is then dropped from the Sun.",
+      "sample": " experiences massive star formation. A new study from Harvard University and the University of California examined the effects of the gravitational force on stars and planets, which may have led to the development of new methods for investigating the existence of the star’s mass.\nThe new method was used to establish a method"
+    },
+    {
+      "tag": "ru",
+      "prompt": "История развития вычислительной техники в двадцатом веке началась с",
+      "cols": [
+        9,
+        27,
+        8,
+        22,
+        11,
+        1,
+        7,
+        20
+      ],
+      "votes": {
+        "ru": 6,
+        "medical": 2
+      },
+      "greedy": "ерия системных систем,\n\nВ конце 1970-х годов в СССР был создан первый в СССР системный системный системный системный системный системный системный системный системный системный системный системный системный системный системный системный системный системный системный системный",
+      "sample": "ерия разработок по разработке производственных машин « the plaintiff's claim to be a noncontributor for all purposes except for as well as for the plaintiff's claim to be a noncontributor for plaintiff's claim to be a noncontributor for plaintiff's claim. No such effort"
+    },
+    {
+      "tag": "code",
+      "prompt": "def binary_search(arr: list[int], target: int) -> int:\n    \"\"\"Return index of target\"\"\"\n",
+      "cols": [
+        3,
+        16,
+        10,
+        28,
+        18,
+        9,
+        25,
+        27
+      ],
+      "votes": {
+        "code": 4,
+        "math": 2,
+        "ru": 2
+      },
+      "greedy": "\n# This is a list of tuples of the form\n#   sorted_elements : list of tuples of the form\n#   sorted_elements_elements : list of tuples of the form\n#   sorted_elements_elements_elements_elements_elements_elements_elements_elements_",
+      "sample": "return (target[:-1] == target[0:2])\ndef binary_search(arr: list[int], target: int) -> int:\n    \"\"\"Return index of target\"\"\"\nreturn (target[:-1] == target[:-2])\ndef binary_search("
+    },
+    {
+      "tag": "math",
+      "prompt": "Theorem: For any prime number p > 2, let us prove that",
+      "cols": [
+        26,
+        15,
+        18,
+        25,
+        24,
+        12,
+        7,
+        11
+      ],
+      "votes": {
+        "math": 4,
+        "legal": 2,
+        "medical": 1,
+        "ru": 1
+      },
+      "greedy": " p is a factor of p. Then, for any prime number p > 2, let us prove that p is a factor of p. Then, for any prime number p > 2, let us prove that p is a factor of p. Then, for any prime number p > 2, let",
+      "sample": " for any prime p + 1 > 2p + 1 > 3p + 1 + 1 + 1 + 1 + 3p + 1 + 1 + 2p + 1 + 2p + 2. Assume that p + 1 > 3p + 1 + 3p + 1 + 1 + 3"
+    },
+    {
+      "tag": "medical",
+      "prompt": "Patients presenting with acute myocardial infarction were treated with",
+      "cols": [
+        7,
+        31,
+        23,
+        20,
+        14,
+        3,
+        24,
+        12
+      ],
+      "votes": {
+        "medical": 4,
+        "legal": 3,
+        "code": 1
+      },
+      "greedy": " a combination of anti - tnf- and anti - tnf- antibodies . \n the patients were divided into two groups : group 1 consisted of patients with acute myocardial infarction and group 2 consisted of patients with acute myocardial infarction . \n the patients were divided into two groups : group 1 consisted of patients with acute myocardial",
+      "sample": " anti - thrombin antibodies ( akita , skewed , wi ) and anti - thrombin antibodies ( akita , skewed , wi ) . \n the patients were treated with anti - thrombin antibodies , anti - thrombin antibodies , anti - thrombin antibody ,"
+    },
+    {
+      "tag": "legal",
+      "prompt": "The Court held that the applicant's rights under Article 6 of the Convention",
+      "cols": [
+        24,
+        14,
+        12,
+        6,
+        5,
+        4,
+        16,
+        0
+      ],
+      "votes": {
+        "legal": 6,
+        "code": 1,
+        "en_edu": 1
+      },
+      "greedy": "al Rights Act were violated by the adoption of the constitutionality of the Conventional Rights Act. The court of appeals held that the applicant's rights under Article 6 of the Conventional Rights Act were violated because the applicant's rights under Article 6 of the Conventional Rights Act were violated. The",
+      "sample": "al Rights Act were not violated by the petitioner's refusal to cooperate with the respondent to cooperate. The petitioner contends that the petitioner's conduct in the matter violates due process under Article 6 of the Colorado Constitution because the petitioner's counsel failed to cooperate with the respondent to co"
+    }
+  ]
+}

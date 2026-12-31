@@ -1,0 +1,378 @@
+{
+  "step": 10000,
+  "tokens": 1310720000,
+  "val_ce": 2.94,
+  "val_ppl": 18.92,
+  "purity": 0.672,
+  "alive": 32,
+  "dom_ppl": {
+    "en_edu": 33.27,
+    "ru": 24.8,
+    "code": 5.23,
+    "math": 11.02,
+    "medical": 17.26,
+    "legal": 55.85
+  },
+  "pruning": {
+    "en_edu": {
+      "full_ppl": 33.27,
+      "keep_best_M": [
+        33.35,
+        0.23
+      ],
+      "drop_top_half_M": [
+        41.05,
+        23.38
+      ],
+      "keep_worst_M": [
+        45.75,
+        37.49
+      ],
+      "top_cols": [
+        13,
+        0,
+        2,
+        17,
+        29,
+        21,
+        6,
+        4
+      ]
+    },
+    "ru": {
+      "full_ppl": 24.8,
+      "keep_best_M": [
+        24.8,
+        0.02
+      ],
+      "drop_top_half_M": [
+        39.3,
+        58.5
+      ],
+      "keep_worst_M": [
+        52.64,
+        112.31
+      ],
+      "top_cols": [
+        1,
+        11,
+        9,
+        8,
+        27,
+        22,
+        30,
+        29
+      ]
+    },
+    "code": {
+      "full_ppl": 5.23,
+      "keep_best_M": [
+        5.23,
+        0.09
+      ],
+      "drop_top_half_M": [
+        6.85,
+        31.11
+      ],
+      "keep_worst_M": [
+        7.74,
+        48.02
+      ],
+      "top_cols": [
+        3,
+        10,
+        19,
+        16,
+        28,
+        21,
+        29,
+        31
+      ]
+    },
+    "math": {
+      "full_ppl": 11.02,
+      "keep_best_M": [
+        11.07,
+        0.42
+      ],
+      "drop_top_half_M": [
+        15.48,
+        40.5
+      ],
+      "keep_worst_M": [
+        15.64,
+        41.92
+      ],
+      "top_cols": [
+        15,
+        25,
+        18,
+        26,
+        30,
+        14,
+        6,
+        16
+      ]
+    },
+    "medical": {
+      "full_ppl": 17.26,
+      "keep_best_M": [
+        17.27,
+        0.05
+      ],
+      "drop_top_half_M": [
+        24.8,
+        43.68
+      ],
+      "keep_worst_M": [
+        25.3,
+        46.59
+      ],
+      "top_cols": [
+        7,
+        31,
+        20,
+        23,
+        30,
+        10,
+        21,
+        9
+      ]
+    },
+    "legal": {
+      "full_ppl": 55.85,
+      "keep_best_M": [
+        55.56,
+        -0.52
+      ],
+      "drop_top_half_M": [
+        63.25,
+        13.25
+      ],
+      "keep_worst_M": [
+        71.19,
+        27.47
+      ],
+      "top_cols": [
+        6,
+        4,
+        14,
+        12,
+        24,
+        5,
+        10,
+        25
+      ]
+    }
+  },
+  "samples": [
+    {
+      "tag": "user_capital",
+      "prompt": "The capital of france is",
+      "cols": [
+        0,
+        26,
+        13,
+        2,
+        3,
+        18,
+        17,
+        16
+      ],
+      "votes": {
+        "en_edu": 4,
+        "math": 2,
+        "code": 2
+      },
+      "greedy": " the capital of the capital of the capital of the capital of the capital of the capital of the capital of the capital of the capital of the capital of the capital of the capital of the capital of the capital of the capital of the capital of the capital of the capital of the capital of the capital of",
+      "sample": " the capital of the Serbian Republic.\nThe capital of the country, however, is the capital of the Soviet empire. The capital of the Serbian Republic, the capital of the Soviet Union, and the capital of the Serbian Republic"
+    },
+    {
+      "tag": "user_capital_cap",
+      "prompt": "The capital of France is",
+      "cols": [
+        0,
+        26,
+        13,
+        2,
+        18,
+        3,
+        17,
+        22
+      ],
+      "votes": {
+        "en_edu": 4,
+        "math": 2,
+        "code": 1,
+        "ru": 1
+      },
+      "greedy": " the capital of France.\nThe capital of France is the capital of France.\nThe capital of France is the capital of France.\nThe capital of France is the capital of France.\nThe capital of France is the capital of France.\nThe capital of France is the capital of France.",
+      "sample": " in a state of disarray, and it is not in a state of peace or peace.\nThe Kingdom of France is in a state of peace, and it is not in a state of peace.\nApart from the Dominican Republic, France is in a state of peace"
+    },
+    {
+      "tag": "user_r_count",
+      "prompt": "В слове переработкар букв 'р' ровно",
+      "cols": [
+        9,
+        27,
+        22,
+        1,
+        8,
+        11,
+        3,
+        5
+      ],
+      "votes": {
+        "ru": 6,
+        "code": 1,
+        "legal": 1
+      },
+      "greedy": " ровно ровно ровно ровно ровно ровно ровно ровно ровно ровно ровно ровно ровно ровно ровно ровно ровно ровно ровно ровно",
+      "sample": "  и ровно ровно  и ровно ровно  соответственно.\n\nПеревод: Условия \nВ переводе: Условия \nВ переводе: Условия \nВ переводе: Условия \nВ переводе:"
+    },
+    {
+      "tag": "user_hello",
+      "prompt": "Hello",
+      "cols": [
+        26,
+        18,
+        15,
+        3,
+        10,
+        25,
+        16,
+        9
+      ],
+      "votes": {
+        "math": 4,
+        "code": 3,
+        "ru": 1
+      },
+      "greedy": "\n\n### Question 1:\n\nFind the value of the expression:\n\nSolution:\n\nWe know that,\n\n$x = \\frac{1}{2}$\n\n$x = \\frac{1}{2}$\n\n$x = \\frac{1}{2",
+      "sample": "\n\n#### Solution:\n\nWe have to find the sum of the squares of the consecutive numbers,\n\n1/4 * 3^2 = 3^2 * 2\n\n4^2 * 2 = 244\n\n4^2 * 2 = 2444\n\n4^"
+    },
+    {
+      "tag": "en_edu",
+      "prompt": "In astrophysics, a neutron star is formed when a massive star",
+      "cols": [
+        0,
+        13,
+        17,
+        15,
+        26,
+        25,
+        18,
+        2
+      ],
+      "votes": {
+        "en_edu": 4,
+        "math": 4
+      },
+      "greedy": " is formed.\nThe star is a star of the same size as the neutron star, and is a star of the same size as the neutron star.\nThe neutron star is a star of the same size as the neutron star, and is a star of the same size as the neutron star.",
+      "sample": " explodes into a massive explosion. In a star that orbits the star, it explodes into a massive explosion. At the point of death, there is a neutron star explosing into a massive explosion and explosion. This explosion is known as"
+    },
+    {
+      "tag": "ru",
+      "prompt": "История развития вычислительной техники в двадцатом веке началась с",
+      "cols": [
+        27,
+        22,
+        9,
+        8,
+        1,
+        11,
+        31,
+        7
+      ],
+      "votes": {
+        "ru": 6,
+        "medical": 2
+      },
+      "greedy": " того, что в течение нескольких лет в Европе были разработаны первые в мире модели, в том числе и модели серии «А».\n\nВ начале XX века в Европе появились первые модели серии «А», в которых впервые были применены модели серии «А». В начале XX века в",
+      "sample": " начала разработки метода дублирования машин с применением к ним электронных методов решения. Было принято решение в начале работы на базе дублированных машин с применением дублированных машин, однако в связи с этим, в начале работы на базе дублированных машин был открыт новый метод дубли"
+    },
+    {
+      "tag": "code",
+      "prompt": "def binary_search(arr: list[int], target: int) -> int:\n    \"\"\"Return index of target\"\"\"\n",
+      "cols": [
+        3,
+        16,
+        10,
+        28,
+        19,
+        26,
+        25,
+        18
+      ],
+      "votes": {
+        "code": 5,
+        "math": 3
+      },
+      "greedy": "\ndef find_index(arr: List[int], target: int) -> int:\n    \"\"\"Return index of target\"\"\"\n\ndef find_index_list(arr: List[int], target: int) -> List[List[int]]:\n    \"\"\"Return index of target\"\"\"",
+      "sample": "return (len(target) > 0)\n\ndef traverse(arr):\n    \"\"\"Return traversed array of indices.\"\"\"\n    return traverse(arr)\n\ndef traverse_indices(arr: list[int], target: int):\n    \"\"\"Return traversed array of"
+    },
+    {
+      "tag": "math",
+      "prompt": "Theorem: For any prime number p > 2, let us prove that",
+      "cols": [
+        26,
+        18,
+        15,
+        25,
+        16,
+        3,
+        24,
+        9
+      ],
+      "votes": {
+        "math": 4,
+        "code": 2,
+        "legal": 1,
+        "ru": 1
+      },
+      "greedy": " p is a prime number.\n\nLet us prove that p is a prime number.\n\nLet us prove that p is a prime number.\n\nLet us prove that p is a prime number.\n\nLet us prove that p is a prime number.\n\nLet us prove that",
+      "sample": " (p + 1)n is divisible by p and (n - 1)n is divisible by (n - 1).\n\n### Proof:\n\nStep 1: Let $n$ be prime. Then $n! = n! \\cdot n$ for some prime $n$."
+    },
+    {
+      "tag": "medical",
+      "prompt": "Patients presenting with acute myocardial infarction were treated with",
+      "cols": [
+        7,
+        31,
+        20,
+        23,
+        3,
+        14,
+        24,
+        16
+      ],
+      "votes": {
+        "medical": 4,
+        "code": 2,
+        "legal": 2
+      },
+      "greedy": " a combination of a combination of a combination of a combination of a combination of a combination of a combination of a combination of a combination of a combination of a combination of a combination of a combination of a combination of a combination of a combination of a combination of a combination of a combination of a combination of",
+      "sample": " a combination of low - dose aspirin and conventional cardioversion in combination with a low dose aspirin during the acute phase . \n patients admitted to the hospital after undergoing a left thoracotomy and were treated with a combination of low - dose aspirin and conventional cardioversion . \n the following criteria were applied :"
+    },
+    {
+      "tag": "legal",
+      "prompt": "The Court held that the applicant's rights under Article 6 of the Convention",
+      "cols": [
+        14,
+        6,
+        24,
+        12,
+        4,
+        5,
+        31,
+        7
+      ],
+      "votes": {
+        "legal": 6,
+        "medical": 2
+      },
+      "greedy": " were not violated.\nWe agree with the district court that the applicant's rights under Article 6 were violated. We also agree with the district court that the applicant's rights under Article 6 were violated.\nWe also agree with the district court that the applicant's rights under Article 6 were",
+      "sample": " were not preserved.\nIn State v. Carter, 394 So. 2d 266 (Fla. 1981), the court certified as certified that the applicant was entitled to relief by appeal because the court exceeded its jurisdiction by denying the motion to dismiss on the ground that the court had"
+    }
+  ]
+}
