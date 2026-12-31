@@ -1,0 +1,179 @@
+{
+  "model_id": "ibm-granite/granite-3.1-1b-a400m-base",
+  "base_stats": {
+    "val_ce": 1.32740746250859,
+    "val_ppl": 3.7712535865262873,
+    "dom_ppl": {
+      "en_chat": 3.51,
+      "ru_chat": 5.4,
+      "code": 2.28,
+      "math": 1.53,
+      "medical": 4.1,
+      "legal": 10.6
+    },
+    "avg_unique_experts": 31.775347222222223,
+    "lru8_hit_rate": 0.36396393952546297,
+    "lru16_hit_rate": 0.7009322554976852
+  },
+  "alignment": {
+    "cross_layer_sim_before": 0.0055,
+    "cross_layer_sim_after": 0.5951,
+    "adj_layer_sim_before": -0.0101,
+    "adj_layer_sim_after": 0.6292,
+    "equiv_delta_ce": 0.000116,
+    "purity_top12_before": 0.496,
+    "purity_top12_after": 0.491
+  },
+  "zeroshot_prefix_unaligned": {
+    "24": {
+      "val_ce": 4.3043682880975584,
+      "val_ppl": 74.02243982375884,
+      "dom_ppl": {
+        "en_chat": 320.11,
+        "ru_chat": 52.71,
+        "code": 10.59,
+        "math": 55.05,
+        "medical": 40.29,
+        "legal": 414.94
+      },
+      "delta_pct": 1862.81
+    },
+    "16": {
+      "val_ce": 7.030514901655692,
+      "val_ppl": 1130.6126146432082,
+      "dom_ppl": {
+        "en_chat": 1185.03,
+        "ru_chat": 2615.04,
+        "code": 667.53,
+        "math": 319.55,
+        "medical": 1559.95,
+        "legal": 2025.58
+      },
+      "delta_pct": 29879.76
+    },
+    "12": {
+      "val_ce": 7.601841244874177,
+      "val_ppl": 2001.8784522579438,
+      "dom_ppl": {
+        "en_chat": 1560.09,
+        "ru_chat": 7445.01,
+        "code": 1997.58,
+        "math": 550.13,
+        "medical": 2263.94,
+        "legal": 2227.3
+      },
+      "delta_pct": 52982.57
+    },
+    "8": {
+      "val_ce": 8.053431195682949,
+      "val_ppl": 3144.566103428535,
+      "dom_ppl": {
+        "en_chat": 2143.62,
+        "ru_chat": 18094.41,
+        "code": 4035.29,
+        "math": 766.67,
+        "medical": 3013.79,
+        "legal": 2673.49
+      },
+      "delta_pct": 83282.52
+    }
+  },
+  "zeroshot_prefix_aligned": {
+    "24": {
+      "val_ce": 3.0285534004922265,
+      "val_ppl": 20.667313628507955,
+      "dom_ppl": {
+        "en_chat": 56.97,
+        "ru_chat": 13.2,
+        "code": 2.84,
+        "math": 2.82,
+        "medical": 36.74,
+        "legal": 353.22
+      },
+      "delta_pct": 448.02
+    },
+    "16": {
+      "val_ce": 5.16595894826783,
+      "val_ppl": 175.20539094586113,
+      "dom_ppl": {
+        "en_chat": 425.81,
+        "ru_chat": 492.52,
+        "code": 12.46,
+        "math": 15.9,
+        "medical": 535.9,
+        "legal": 1298.71
+      },
+      "delta_pct": 4545.81
+    },
+    "12": {
+      "val_ce": 6.046809436656811,
+      "val_ppl": 422.7620269343013,
+      "dom_ppl": {
+        "en_chat": 1095.44,
+        "ru_chat": 647.88,
+        "code": 81.75,
+        "math": 58.62,
+        "medical": 844.37,
+        "legal": 1988.1
+      },
+      "delta_pct": 11110.12
+    },
+    "8": {
+      "val_ce": 6.754745024221915,
+      "val_ppl": 858.1209219419775,
+      "dom_ppl": {
+        "en_chat": 1470.8,
+        "ru_chat": 401.53,
+        "code": 658.73,
+        "math": 310.06,
+        "medical": 1577.58,
+        "legal": 2098.29
+      },
+      "delta_pct": 22654.26
+    }
+  },
+  "static_domain_bundles_m16": {
+    "en_chat": {
+      "full_ppl": 3.51,
+      "best16_ppl": 36.81,
+      "best16_delta_pct": 948.76,
+      "worst16_ppl": 1117.13,
+      "worst16_delta_pct": 31727.08
+    },
+    "ru_chat": {
+      "full_ppl": 5.4,
+      "best16_ppl": 20.0,
+      "best16_delta_pct": 270.46,
+      "worst16_ppl": 75924.43,
+      "worst16_delta_pct": 1405908.03
+    },
+    "code": {
+      "full_ppl": 2.28,
+      "best16_ppl": 12.09,
+      "best16_delta_pct": 430.37,
+      "worst16_ppl": 4638.05,
+      "worst16_delta_pct": 203323.04
+    },
+    "math": {
+      "full_ppl": 1.53,
+      "best16_ppl": 17.0,
+      "best16_delta_pct": 1011.38,
+      "worst16_ppl": 1768.63,
+      "worst16_delta_pct": 115497.0
+    },
+    "medical": {
+      "full_ppl": 4.1,
+      "best16_ppl": 2283.8,
+      "best16_delta_pct": 55602.32,
+      "worst16_ppl": 344.94,
+      "worst16_delta_pct": 8313.15
+    },
+    "legal": {
+      "full_ppl": 10.6,
+      "best16_ppl": 986.87,
+      "best16_delta_pct": 9210.07,
+      "worst16_ppl": 430.44,
+      "worst16_delta_pct": 3960.73
+    }
+  }
+}

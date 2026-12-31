@@ -1,0 +1,168 @@
+{
+  "model_id": "ibm-granite/granite-3.1-1b-a400m-base",
+  "top_m": 16,
+  "steps": 200,
+  "lora_rank": 8,
+  "kl_only": true,
+  "teacher_val_ppl": 3.524,
+  "teacher_dom_ppl": {
+    "en_chat": 3.26,
+    "ru_chat": 5.73,
+    "code": 2.32,
+    "math": 1.51,
+    "medical": 2.75,
+    "legal": 10.65
+  },
+  "zeroshot_m16_ppl": 93.135,
+  "retrofit_val_ppl": 10.439,
+  "retrofit_gap_pct": 196.23,
+  "retrofit_dom_ppl": {
+    "en_chat": 12.13,
+    "ru_chat": 18.11,
+    "code": 3.9,
+    "math": 4.77,
+    "medical": 8.78,
+    "legal": 36.05
+  },
+  "purity": 0.375,
+  "alive": 32,
+  "alignment_sim_before": 0.7632,
+  "alignment_sim_after": 0.8998,
+  "history": [
+    {
+      "step": 0,
+      "val_ppl": 93.135,
+      "val_ce": 4.534,
+      "purity": 0.418,
+      "dom_ppl": {
+        "en_chat": 72.51,
+        "ru_chat": 488.68,
+        "code": 3.45,
+        "math": 4.63,
+        "medical": 1020.95,
+        "legal": 1129.15
+      }
+    },
+    {
+      "step": 40,
+      "val_ppl": 18.343,
+      "val_ce": 2.9093,
+      "purity": 0.385,
+      "dom_ppl": {
+        "en_chat": 19.19,
+        "ru_chat": 31.78,
+        "code": 4.27,
+        "math": 5.73,
+        "medical": 30.12,
+        "legal": 84.72
+      }
+    },
+    {
+      "step": 80,
+      "val_ppl": 14.246,
+      "val_ce": 2.6565,
+      "purity": 0.38,
+      "dom_ppl": {
+        "en_chat": 15.01,
+        "ru_chat": 27.26,
+        "code": 4.53,
+        "math": 5.5,
+        "medical": 15.45,
+        "legal": 53.04
+      }
+    },
+    {
+      "step": 120,
+      "val_ppl": 12.435,
+      "val_ce": 2.5205,
+      "purity": 0.371,
+      "dom_ppl": {
+        "en_chat": 13.35,
+        "ru_chat": 28.08,
+        "code": 4.22,
+        "math": 5.27,
+        "medical": 10.65,
+        "legal": 41.7
+      }
+    },
+    {
+      "step": 160,
+      "val_ppl": 10.773,
+      "val_ce": 2.377,
+      "purity": 0.378,
+      "dom_ppl": {
+        "en_chat": 12.49,
+        "ru_chat": 20.4,
+        "code": 4.02,
+        "math": 4.86,
+        "medical": 9.02,
+        "legal": 34.8
+      }
+    },
+    {
+      "step": 200,
+      "val_ppl": 10.439,
+      "val_ce": 2.3455,
+      "purity": 0.375,
+      "dom_ppl": {
+        "en_chat": 12.13,
+        "ru_chat": 18.11,
+        "code": 3.9,
+        "math": 4.77,
+        "medical": 8.78,
+        "legal": 36.05
+      }
+    }
+  ],
+  "pruning": {
+    "en_chat": {
+      "teacher_ppl": 3.26,
+      "retrofit_full_ppl": 12.13,
+      "best_m_ppl": 12.88,
+      "best_m_delta_pct": 6.18,
+      "worst_m_ppl": 27.82,
+      "worst_m_delta_pct": 129.39
+    },
+    "ru_chat": {
+      "teacher_ppl": 5.73,
+      "retrofit_full_ppl": 18.11,
+      "best_m_ppl": 17.3,
+      "best_m_delta_pct": -4.47,
+      "worst_m_ppl": 3093.62,
+      "worst_m_delta_pct": 16982.37
+    },
+    "code": {
+      "teacher_ppl": 2.32,
+      "retrofit_full_ppl": 3.9,
+      "best_m_ppl": 3.95,
+      "best_m_delta_pct": 1.21,
+      "worst_m_ppl": 31.54,
+      "worst_m_delta_pct": 708.72
+    },
+    "math": {
+      "teacher_ppl": 1.51,
+      "retrofit_full_ppl": 4.77,
+      "best_m_ppl": 4.43,
+      "best_m_delta_pct": -7.13,
+      "worst_m_ppl": 17.81,
+      "worst_m_delta_pct": 273.39
+    },
+    "medical": {
+      "teacher_ppl": 2.75,
+      "retrofit_full_ppl": 8.78,
+      "best_m_ppl": 9.12,
+      "best_m_delta_pct": 3.82,
+      "worst_m_ppl": 13.51,
+      "worst_m_delta_pct": 53.84
+    },
+    "legal": {
+      "teacher_ppl": 10.65,
+      "retrofit_full_ppl": 36.05,
+      "best_m_ppl": 39.51,
+      "best_m_delta_pct": 9.61,
+      "worst_m_ppl": 54.69,
+      "worst_m_delta_pct": 51.71
+    }
+  },
+  "elapsed_sec": 864.0
+}

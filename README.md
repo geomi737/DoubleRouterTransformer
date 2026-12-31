@@ -6,7 +6,7 @@
 
 ### Key Highlights
 - **270M / 2.50B-Token Scale-Up (6 domains):** Reached **Val PPL `15.41`** (`32/32` alive, `purity = 0.679`) with **lossless −75% domain pruning (`−0.09%` avg PPL Δ)** vs **`+33.8%` to `+155.9%`** anti-pruning degradation (`results_2.5b/`).
-- **Token-MoE → DoubleRouter Retrofit (Breakthrough):** Unsupervised **Hungarian Vertical Alignment** (`0` steps, `ΔPPL = 0.000`) + **Self-Distillation** converts a pretrained classic `Token-MoE` into a `DoubleRouter (M=8/32)` with only **`+4.5%` PPL gap under strict `PURE-KL (0% CE)`** — **5× smaller** than training DoubleRouter from scratch (`+22.8%`), reaching **`purity = 0.874`** and **`+310.2%` RU anti-pruning** (`retrofit_moe.py`).
+- **Token-MoE → DoubleRouter Retrofit & Real 10T-Token MoE Stress-Test:** Unsupervised **Hungarian Vertical Alignment** (`0` steps, `ΔPPL = 0.000`) + **Self-Distillation** converts our 50M `Token-MoE` into a `DoubleRouter (M=8/32)` with only **`+4.5%` PPL gap under strict `PURE-KL (0% CE)`** (`retrofit_moe.py`). On a real 10T-token open-weights MoE (`ibm-granite/granite-3.1-1b-a400m-base`, 24 MoE layers, no shared expert), **Uncentered Hungarian Alignment** improves zero-shot `M=16/32` (−50%) truncation by **62.4×** (`PPL 1,130.6 → 18.13`), while a 14-min `LoRA r=8` `PURE-KL` patch drops `M=16/32` PPL **9×** (`93.1 → 10.44`) yet still leaves a `+196%` gap vs Teacher `3.52` — honestly delineating where cluster-scale full-weight continual distillation vs clean from-scratch distillation is required (`retrofit_real_moe.py`, `retrofit_granite_distill.py`).
 - **6-Domain Chat SFT + One-File `infer.py`:** SFT drops assistant PPL from **`11.17 → 6.44`** in 41 min on a single 8 GB RTX 4060 while preserving vertical specialization (**`+213.4%` RU anti-pruning**), exhibiting emergent **compositional routing** (`CODE:5 + RU:3`, `RU:6 + MATH:2`), and running at **`50–66 tok/s`** with a live Terminal Expert HUD (`infer.py`).
 - **Orthogonal Attention Compatibility (`GQA + SWA`):** Verified with Grouped-Query + Sliding-Window Attention (`fast_double_router.py`) without breaking vertical domain specialization.
 - **Reproducible Jupyter/Colab Suite:** 4 end-to-end `.ipynb` notebooks in [`notebooks/`](notebooks/) for pretraining, SFT, Token-MoE retrofitting, and live pruning demos.
@@ -105,7 +105,26 @@ In [`retrofit_moe.py`](retrofit_moe.py), we tested a two-step **zero-label conve
 | **CODE** | 32.9 | **32.5 (`−1.05%`)** | **`+53.07%`** | `+35.73%` |
 | **MATH** | 69.6 | **69.4 (`−0.30%`)** | **`+32.06%`** | `+15.93%` |
 
-> **Honest Scope Note:** This retrofit proof was validated on 50M-parameter models across 4 distinct domains (`EN/RU/CODE/MATH`). Testing Hungarian Vertical Alignment + zero-shot `M=16/64` truncation on large open-weights MoEs (e.g., `OLMoE-1B-7B`) is our immediate next step.
+### Real 10T-Token Open-Weights MoE Stress-Test (`ibm-granite/granite-3.1-1b-a400m-base`) & Honest Limits
+
+To test whether Hungarian Vertical Alignment generalizes beyond 50M models, we evaluated [`ibm-granite/granite-3.1-1b-a400m-base`](https://huggingface.co/ibm-granite/granite-3.1-1b-a400m-base) (`1.33B` total / `400M` active, `24` MoE layers, `E=32, K=8`, **no dedicated shared expert**, pretrained on ~10T tokens) in [`retrofit_real_moe.py`](retrofit_real_moe.py) and [`retrofit_granite_distill.py`](retrofit_granite_distill.py):
+
+1. **Offloading Bottleneck Confirmed at 10T Scale:** Granite-3.1 touches **`31.78 / 32` (99.3%)** experts/layer per 256-token prompt, with a warm 8-slot LRU hit rate of only **`36.4%`**.
+2. **Uncentered vs Centered Hungarian Alignment (0 steps, `Δval_ce = 0.000116`):** Because Granite has no shared expert, high-load implicit "super-experts" carry core syntax/facts. **Uncentered cosine Hungarian alignment** preserves those super-experts vertically across layers (`cross-layer cosine: 0.0055 → 0.5951` centered; `0.7632 → 0.8998` uncentered) and cuts zero-shot `M=16/32` (−50%) prefix truncation PPL by **62.4×** (`1,130.61 → 18.13`, `code=6.17`, `math=7.07`, `ru=19.82`):
+
+| Zero-Shot Causal Prefix Truncation (`0` steps) | Unaligned Granite-3.1 | Centered Hungarian | **Uncentered Hungarian** | Gain vs Unaligned |
+| :--- | :---: | :---: | :---: | :---: |
+| Full (`M=32/32`) | 3.77 | 3.77 | **3.77** | `1.0×` |
+| **`M=24/32`** (−25% experts) | 74.02 | 20.67 | **5.35** | **13.8×** |
+| **`M=16/32`** (−50% experts) | 1,130.61 | 175.21 | **18.13** | **62.4×** |
+
+![Granite-3.1 Unsupervised Hungarian Alignment](results_real_moe/granite_3.1_hungarian_alignment.png)
+
+3. **200-Step Local RTX 4060 `PURE-KL` LoRA Retrofit (`M=16/32`, 14.4 min, `4.76 GB` VRAM, `0.61M` tok):**
+   - Attaching a `CoarseRouter` (Layers 0..1 resident prefix, Layers 2..23 locked to `M=16/32`) + `LoRA r=8` (`20.2M` adapter params) and distilling via cached Top-32 Teacher logits dropped Val PPL **9×** (`93.13 → 10.44`) with sharp domain routing (`ru_chat` `BEST-16 = 17.30 (−4.47%)` vs `WORST-16 = 3,093.6 (+16,982%)`; `code` `BEST-16 = 3.95` vs `WORST-16 = 31.54`).
+   - **Brutally Honest Verdict:** Despite the 9× drop, **`PPL 10.44` vs Teacher `3.52` (`+196%` gap)** causes **visible factual degradation** in live `infer.py` testing (`granite_3.1_double_router_m16.pt` runs at `28 tok/s` with `783M/1337M` working set and selects `CODE:10` / `RU:8` cleanly, but hallucinates basic world facts). **Takeaway:** 10T-token MoEs *do* possess alignable vertical structure, but retrofitting them without forgetting facts requires **cluster-scale full-weight continual distillation** (`100M–1B+` tokens), not a 15-min `LoRA r=8` patch on a single GPU. Conversely, **distilling a large teacher from scratch into a clean DoubleRouter student** avoids tearing facts out of preexisting experts entirely.
+
+![Granite-3.1 Retrofitted Column Heatmap](results_real_moe/granite_3.1_retrofitted_heatmap.png)
 
 ---
 
@@ -211,8 +230,9 @@ Every experiment in this repository has a ready-to-run Colab/Jupyter notebook:
 
 ## Repository Layout
 
-- `infer.py` — Standalone one-file BF16 inference engine with KV-cache, auto-calibrated Expert HUD, and live `/prune` & `/drop`.
+- `infer.py` — Standalone one-file BF16 inference engine with KV-cache, auto-calibrated Expert HUD, and live `/prune` & `/drop` (supports native Base/SFT DoubleRouter checkpoints and retrofitted Granite-3.1 deltas).
 - `retrofit_moe.py` — Unsupervised Hungarian Vertical Alignment + Self-Distillation retrofit suite (`results_retrofit/`).
+- `retrofit_real_moe.py` & `retrofit_granite_distill.py` — Real 10T-token open-weights MoE alignment & `PURE-KL` LoRA distillation stress-test on `Granite-3.1-1B-A400M` (`results_real_moe/`).
 - `model.py` & `fast_double_router.py` — Iso-FLOP `Dense`, `Token-MoE`, `DoubleRouter` (v4), and `GQA + SWA` compatible variant.
 - `prepare_data.py` / `prepare_en_topics.py` / `train_eval.py` / `analyze.py` / `analyze_en_topics.py` / `make_charts.py` — 50M local RTX 4060 research & benchmark suite (`results/`, `results_en/`).
 - `train_phase1_gqa_swa.py` / `benchmark_phase1_cpu.py` / `make_phase1_chart.py` — GQA+SWA orthogonality verification (`results_phase1/`).

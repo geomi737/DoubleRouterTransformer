@@ -845,6 +845,231 @@ def find_tokenizer_path(ckpt_path: Path, explicit: Optional[str]) -> Path:
     )
 
 
+class _HFTokenizerShim:
+    """Thin adapter so HuggingFace AutoTokenizer matches tokenizers.Tokenizer API used in infer.py."""
+
+    def __init__(self, hf_tok):
+        self.tok = hf_tok
+
+    def encode(self, text: str):
+        class _Enc:
+            def __init__(self, ids):
+                self.ids = ids
+        return _Enc(self.tok.encode(text, add_special_tokens=False))
+
+    def decode(self, ids: list[int]) -> str:
+        return self.tok.decode(ids, skip_special_tokens=True, clean_up_tokenization_spaces=False)
+
+    def token_to_id(self, tok_str: str) -> Optional[int]:
+        if tok_str == "<|endoftext|>" and self.tok.eos_token_id is not None:
+            return int(self.tok.eos_token_id)
+        tid = self.tok.convert_tokens_to_ids(tok_str)
+        return int(tid) if isinstance(tid, int) and tid >= 0 else self.tok.eos_token_id
+
+
+class _GraniteCoarseRouter(nn.Module):
+    """Exact inference copy of CoarseColumnRouter from retrofit_granite_distill.py."""
+
+    def __init__(self, d_model: int = 1024, num_experts: int = 32, hidden: int = 512):
+        super().__init__()
+        self.num_experts = num_experts
+        self.proj = nn.Sequential(
+            nn.LayerNorm(3 * d_model),
+            nn.Dropout(0.1),
+            nn.Linear(3 * d_model, hidden),
+            nn.GELU(),
+            nn.Dropout(0.1),
+            nn.Linear(hidden, d_model),
+        )
+        self.centroids = nn.Parameter(torch.randn(num_experts, d_model) * (d_model ** -0.5))
+        self.logit_scale = nn.Parameter(torch.tensor(math.log(6.0)))
+        self.scale_strength = nn.Parameter(torch.tensor(0.20))
+        self.register_buffer("expert_bias", torch.zeros(num_experts))
+
+    @staticmethod
+    def pool_prefix(h: torch.Tensor, prefix_lens: torch.Tensor) -> torch.Tensor:
+        B, T, _ = h.shape
+        pos = torch.arange(T, device=h.device).unsqueeze(0)
+        mask = pos < prefix_lens.unsqueeze(1)
+        mask_f = mask.unsqueeze(-1).to(h.dtype)
+        mean_h = (h * mask_f).sum(dim=1) / prefix_lens.clamp(min=1).unsqueeze(1).to(h.dtype)
+        max_h = h.masked_fill(~mask.unsqueeze(-1), -1e4).max(dim=1).values
+        last_idx = (prefix_lens - 1).clamp(min=0, max=T - 1)
+        last_h = h[torch.arange(B, device=h.device), last_idx]
+        return torch.cat([mean_h, max_h, last_h], dim=-1)
+
+    @torch.no_grad()
+    def route(self, h: torch.Tensor, prefix_lens: torch.Tensor, top_m: int, allowed_columns: Optional[torch.Tensor] = None):
+        pooled = self.pool_prefix(h, prefix_lens).float()
+        q = F.normalize(self.proj(pooled), dim=-1)
+        c = F.normalize(self.centroids.float(), dim=-1)
+        scale = self.logit_scale.float().exp().clamp(1.0, 20.0)
+        raw_logits = (q @ c.T) * scale
+        sel_logits = raw_logits + self.expert_bias.float().unsqueeze(0)
+        if allowed_columns is not None:
+            sel_logits = sel_logits.masked_fill(~allowed_columns.unsqueeze(0), -1e9)
+            eff_m = min(top_m, int(allowed_columns.sum().item()))
+        else:
+            eff_m = top_m
+        _, top_cols = sel_logits.topk(eff_m, dim=-1)
+        raw_probs = torch.sigmoid(raw_logits)
+        sel_p = raw_probs.gather(1, top_cols)
+        norm_p = sel_p / sel_p.mean(dim=-1, keepdim=True).clamp(min=1e-4)
+        alpha = self.scale_strength.float().clamp(0.05, 1.0)
+        coarse_scales = 1.0 + alpha * (norm_p - 1.0)
+        return top_cols, coarse_scales, raw_probs, raw_logits
+
+
+class GraniteDoubleRouterInferenceAdapter(nn.Module):
+    """Wraps a HuggingFace Granite-3.1-1B-A400M + merged DoubleRouter delta to run inside infer.py."""
+
+    def __init__(self, hf_model, delta_ckpt: dict, device: torch.device, model_dtype: torch.dtype):
+        super().__init__()
+        self.hf_model = hf_model
+        self.device = device
+        self.model_dtype = model_dtype
+        mc = hf_model.config
+        self.top_m = int(delta_ckpt["top_m"])
+        self.cfg = ScaleConfig(
+            vocab_size=mc.vocab_size,
+            max_seq_len=min(getattr(mc, "max_position_embeddings", 4096), 4096),
+            d_model=mc.hidden_size,
+            n_heads=mc.num_attention_heads,
+            n_layers=mc.num_hidden_layers,
+            n_dense_layers=2,
+            d_ff_dense=mc.intermediate_size,
+            d_ff_shared=0,
+            d_ff_expert=mc.intermediate_size,
+            num_experts=mc.num_local_experts,
+            coarse_top_m=self.top_m,
+            fine_top_k=mc.num_experts_per_tok,
+        )
+
+        # Apply Hungarian permutations + merge LoRA directly into expert weights (0 runtime overhead!)
+        lora_scale = float(delta_ckpt["lora_alpha"]) / float(delta_ckpt["lora_rank"])
+        with torch.no_grad():
+            for i, layer in enumerate(hf_model.model.layers[2:]):
+                p = torch.tensor(delta_ckpt["perms"][i], dtype=torch.long)
+                moe = layer.block_sparse_moe
+                moe.experts.gate_up_proj.data.copy_(moe.experts.gate_up_proj.data[p])
+                moe.experts.down_proj.data.copy_(moe.experts.down_proj.data[p])
+                ld = delta_ckpt["layers_l2_23"][i]
+                moe.router.weight.data.copy_(ld["router_weight"].to(moe.router.weight.dtype))
+                # Merge per-expert LoRA: W += (B @ A) * scale
+                gu_delta = torch.bmm(ld["gu_B"].float(), ld["gu_A"].float()) * lora_scale
+                dn_delta = torch.bmm(ld["dn_B"].float(), ld["dn_A"].float()) * lora_scale
+                moe.experts.gate_up_proj.data.add_(gu_delta.to(moe.experts.gate_up_proj.dtype))
+                moe.experts.down_proj.data.add_(dn_delta.to(moe.experts.down_proj.dtype))
+
+        self.hf_model = self.hf_model.to(device=device, dtype=model_dtype)
+        self.hf_model.eval()
+
+        self.coarse_router = _GraniteCoarseRouter(mc.hidden_size, mc.num_local_experts, hidden=512)
+        self.coarse_router.load_state_dict({k: v.float() for k, v in delta_ckpt["coarse_router"].items()})
+        self.coarse_router = self.coarse_router.to(device=device).eval()
+
+        self._ctx = {"mode": "idle", "allowed": None, "col_mask": None, "col_scale": None, "coarse_idx": None, "coarse_w": None}
+        self._install_hooks()
+
+    def _install_hooks(self):
+        # Hook Layer 1 to trigger CoarseRouter during prefill
+        def l1_hook(_mod, _inp, out):
+            if self._ctx["mode"] != "prefill":
+                return
+            h = out[0] if isinstance(out, tuple) else out
+            B, T, _ = h.shape
+            lens = torch.full((B,), T, dtype=torch.long, device=h.device)
+            top_cols, coarse_scales, _, _ = self.coarse_router.route(
+                h, lens, top_m=self.top_m, allowed_columns=self._ctx["allowed"]
+            )
+            E = self.cfg.num_experts
+            col_mask = torch.zeros((B, E), dtype=torch.bool, device=h.device).scatter_(1, top_cols, True)
+            col_scale = torch.zeros((B, E), dtype=torch.float32, device=h.device).scatter_(1, top_cols, coarse_scales.float())
+            self._ctx["col_mask"] = col_mask
+            self._ctx["col_scale"] = col_scale
+            self._ctx["coarse_idx"] = top_cols
+            self._ctx["coarse_w"] = coarse_scales
+
+        self.hf_model.model.layers[1].register_forward_hook(l1_hook)
+
+        # Wrap Layers 2..23 Fine Routers to restrict & scale inside locked M columns
+        for layer in self.hf_model.model.layers[2:]:
+            r = layer.block_sparse_moe.router
+            def make_fwd(r_mod):
+                def custom_fwd(hidden_states):
+                    logits = F.linear(hidden_states, r_mod.weight).float()
+                    cm = self._ctx["col_mask"]
+                    cs = self._ctx["col_scale"]
+                    if cm is not None:
+                        B = cm.size(0)
+                        T = hidden_states.size(0) // B
+                        m = cm.unsqueeze(1).expand(B, T, r_mod.num_experts).reshape(B * T, r_mod.num_experts)
+                        logits = logits.masked_fill(~m, -1e9)
+                    top_k_logits, top_k_index = logits.topk(r_mod.top_k, dim=-1)
+                    top_k_weights = torch.softmax(top_k_logits, dim=-1)
+                    if cs is not None:
+                        B = cs.size(0)
+                        T = hidden_states.size(0) // B
+                        sc = cs.unsqueeze(1).expand(B, T, r_mod.num_experts).reshape(B * T, r_mod.num_experts)
+                        top_k_weights = top_k_weights * sc.gather(1, top_k_index)
+                    return logits, top_k_weights.type_as(hidden_states), top_k_index
+                return custom_fwd
+            r.forward = make_fwd(r)
+
+    @torch.no_grad()
+    def route_only(self, idx: torch.Tensor, prefix_lens: torch.Tensor):
+        # Fast prefix pass through Embeddings + Layers 0..1 ONLY (~0.2s for all 36 probes!)
+        m = self.hf_model.model
+        h = m.embed_tokens(idx) * getattr(m, "embedding_multiplier", 1.0)
+        pos_ids = torch.arange(idx.size(1), device=idx.device).unsqueeze(0)
+        pos_emb = m.rotary_emb(h, pos_ids)
+        # Causal mask for prefill
+        T = idx.size(1)
+        causal = torch.triu(torch.full((T, T), float("-inf"), device=h.device, dtype=h.dtype), diagonal=1).unsqueeze(0).unsqueeze(0)
+        self._ctx["mode"] = "idle"
+        for l_idx in (0, 1):
+            out = m.layers[l_idx](h, attention_mask=causal, position_embeddings=pos_emb)
+            h = out[0] if isinstance(out, tuple) else out
+        return self.coarse_router.route(h, prefix_lens, top_m=self.top_m)
+
+    @torch.no_grad()
+    def prefill(self, idx: torch.Tensor, allowed_columns: Optional[torch.Tensor] = None):
+        self._ctx["mode"] = "prefill"
+        self._ctx["allowed"] = allowed_columns
+        out = self.hf_model(input_ids=idx, use_cache=True)
+        self._ctx["mode"] = "decode"
+        state = {
+            "kv": out.past_key_values,
+            "pos": idx.size(1),
+            "coarse_idx": self._ctx["coarse_idx"],
+            "coarse_w": self._ctx["coarse_w"],
+        }
+        return out.logits[:, -1, :], state
+
+    @torch.no_grad()
+    def decode_step(self, next_tok: torch.Tensor, state: dict):
+        if state["pos"] >= self.cfg.max_seq_len:
+            return None
+        self._ctx["mode"] = "decode"
+        out = self.hf_model(input_ids=next_tok, past_key_values=state["kv"], use_cache=True)
+        state["kv"] = out.past_key_values
+        state["pos"] += 1
+        return out.logits[:, -1, :]
+
+    def param_stats(self, loaded_m: Optional[int] = None) -> tuple[int, int, int]:
+        total = sum(p.numel() for p in self.hf_model.parameters()) + sum(p.numel() for p in self.coarse_router.parameters())
+        m_load = loaded_m if loaded_m is not None else self.top_m
+        # Expert params in Layers 2..23 (22 layers * 32 experts * (2*512*1024 + 1024*512))
+        per_col = 22 * (2 * self.cfg.d_ff_expert * self.cfg.d_model + self.cfg.d_model * self.cfg.d_ff_expert)
+        all_l2_23_exp = per_col * self.cfg.num_experts
+        core = total - all_l2_23_exp
+        working = core + per_col * m_load
+        # Active per token: embed/attn + K/E of all 24 MoE layers (~400M)
+        all_24_exp = 24 * self.cfg.num_experts * (3 * self.cfg.d_ff_expert * self.cfg.d_model)
+        active = (total - all_24_exp) + int(all_24_exp * (self.cfg.fine_top_k / self.cfg.num_experts))
+        return total, working, active
+
+
 def load_engine(ckpt_path: Path, tokenizer_path: Optional[str], device_arg: str, dtype_arg: str):
     if device_arg == "auto":
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -865,31 +1090,46 @@ def load_engine(ckpt_path: Path, tokenizer_path: Optional[str], device_arg: str,
 
     t0 = time.perf_counter()
     raw = torch.load(ckpt_path, map_location="cpu", weights_only=False)
-    if isinstance(raw, dict) and "model" in raw and "cfg" in raw:
+
+    if isinstance(raw, dict) and raw.get("granite_retrofit"):
+        from transformers import AutoModelForCausalLM, AutoTokenizer
+        base_id = raw["base_model_id"]
+        hf_tok = AutoTokenizer.from_pretrained(base_id, local_files_only=True)
+        hf_model = AutoModelForCausalLM.from_pretrained(base_id, dtype=model_dtype, local_files_only=True)
+        model = GraniteDoubleRouterInferenceAdapter(hf_model, raw, device, model_dtype)
+        cfg = model.cfg
+        step = raw.get("steps", None)
+        is_sft = False
+        chat_format = None
+        tokenizer = _HFTokenizerShim(hf_tok)
+        tok_path = Path(base_id)
+        is_granite = True
+        load_s = time.perf_counter() - t0
+    elif isinstance(raw, dict) and "model" in raw and "cfg" in raw:
         cfg = ScaleConfig.from_dict(raw["cfg"])
         state_dict = raw["model"]
         step = raw.get("step", None)
         is_sft = bool(raw.get("sft", False))
         chat_format = raw.get("chat_format", {"prefix": "User:\n", "mid": "\n\nAssistant:\n"}) if is_sft else None
+
+        cleaned = {(k[10:] if k.startswith("_orig_mod.") else k): v for k, v in state_dict.items()}
+        model = DoubleRouterInferenceLM(cfg)
+        missing, unexpected = model.load_state_dict(cleaned, strict=False)
+        if missing:
+            print(f"[warn] Missing keys: {missing[:5]}", file=sys.stderr)
+        if unexpected:
+            print(f"[warn] Unexpected keys: {unexpected[:5]}", file=sys.stderr)
+
+        model = model.to(device=device, dtype=model_dtype)
+        model.eval()
+        del raw, state_dict, cleaned
+
+        tok_path = find_tokenizer_path(ckpt_path, tokenizer_path)
+        tokenizer = Tokenizer.from_file(str(tok_path))
+        is_granite = False
+        load_s = time.perf_counter() - t0
     else:
-        raise ValueError("Unsupported checkpoint format: expected dict with 'model' and 'cfg' keys.")
-
-    # Strip torch.compile prefix if present
-    cleaned = {(k[10:] if k.startswith("_orig_mod.") else k): v for k, v in state_dict.items()}
-    model = DoubleRouterInferenceLM(cfg)
-    missing, unexpected = model.load_state_dict(cleaned, strict=False)
-    if missing:
-        print(f"[warn] Missing keys: {missing[:5]}", file=sys.stderr)
-    if unexpected:
-        print(f"[warn] Unexpected keys: {unexpected[:5]}", file=sys.stderr)
-
-    model = model.to(device=device, dtype=model_dtype)
-    model.eval()
-    del raw, state_dict, cleaned
-
-    tok_path = find_tokenizer_path(ckpt_path, tokenizer_path)
-    tokenizer = Tokenizer.from_file(str(tok_path))
-    load_s = time.perf_counter() - t0
+        raise ValueError("Unsupported checkpoint format: expected native DoubleRouter or granite_retrofit dict.")
 
     t_cal = time.perf_counter()
     profiles, domain_top_cols = calibrate_expert_domains(model, tokenizer, device, amp_dtype, chat_format=chat_format)
@@ -900,6 +1140,7 @@ def load_engine(ckpt_path: Path, tokenizer_path: Optional[str], device_arg: str,
         "cfg": cfg,
         "step": step,
         "is_sft": is_sft,
+        "is_granite": is_granite,
         "chat_format": chat_format,
         "tokenizer": tokenizer,
         "tok_path": tok_path,
@@ -1080,8 +1321,15 @@ def print_expert_atlas(eng: dict, use_color: bool = True):
 def print_banner(eng: dict, ckpt_path: Path, use_color: bool):
     cfg: ScaleConfig = eng["cfg"]
     total_p, res_p, act_p = eng["model"].param_stats()
-    step_str = f"SFT step {eng['step']}" if eng.get("is_sft") else (f"step {eng['step']} ({eng['step']*128*1024/1e9:.2f}B tok)" if eng["step"] else "unknown step")
-    mode_lbl = "Chat SFT (auto-wrapped User->Assistant)" if eng.get("is_sft") else "Base Pretrain (raw completion)"
+    if eng.get("is_granite"):
+        step_str = f"PURE-KL retrofit {eng['step']} steps" if eng["step"] else "PURE-KL retrofit"
+        mode_lbl = f"Granite-3.1-1B-A400M DoubleRouter (L2..23 M={cfg.coarse_top_m}/{cfg.num_experts})"
+    elif eng.get("is_sft"):
+        step_str = f"SFT step {eng['step']}"
+        mode_lbl = "Chat SFT (auto-wrapped User->Assistant)"
+    else:
+        step_str = f"step {eng['step']} ({eng['step']*128*1024/1e9:.2f}B tok)" if eng["step"] else "unknown step"
+        mode_lbl = "Base Pretrain (raw completion)"
     dev_name = torch.cuda.get_device_name(0) if eng["device"].type == "cuda" else "CPU"
     hdr = f"DoubleRouterTransformer — One-File Inference Engine"
     print(f"\n{ANSI_BOLD}{hdr}{ANSI_RESET}" if use_color else f"\n{hdr}")
