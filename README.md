@@ -1,8 +1,8 @@
-# Assembly of Experts (AoE) — DoubleRouterTransformer
+# DoubleRouterTransformer
 
 **Two-Level Vertical-Column MoE for Zero-Stall SSD/Flash Offloading, On-Device Inference, and Lossless −75% Domain Pruning.**
 
-![Assembly of Experts (AoE) Architecture](results/aoe_architecture.png)
+![DoubleRouterTransformer Architecture](results/architecture.png)
 
 ---
 
@@ -13,7 +13,7 @@ Standard token-level Mixture-of-Experts (MoE) models route every token independe
 - Even an **8-slot warm LRU cache** in VRAM achieves only **41–43% hit rate**, capping throughput at **`~3.1 tok/s`**.
 - Pruning a standard Token-MoE down to 25% of experts severely degrades quality because experts specialize by local syntax (punctuation, prepositions, token IDs) rather than coherent domains.
 
-**Assembly of Experts (AoE / DoubleRouter)** decouples **storage loading** from **per-token computation**:
+**DoubleRouter** decouples **storage loading** from **per-token computation**:
 1. **Stage 1 — Level-1 Coarse Router (once per request):** Two resident Dense prefix layers build a strictly causal representation of the prompt `[0..P-1]`. A single model-wide **Cosine-Sigmoid Coarse Router** (`concat(mean, max, last)`) selects **Top-$M$ vertical expert columns** out of $E$ **once for the entire response**. Those $M$ columns are stored contiguously on disk and loaded into VRAM/RAM in a single sequential read — **zero SSD/Flash reads during decode**.
 2. **Stage 2 — Level-2 Fine Router (every token, every MoE layer):** Inside the locked $M$-column working set, each MoE layer combines a compact resident **Shared Expert** (25% of active FFN) with a per-layer **Fine Router** choosing **Top-$K$** experts strictly inside the loaded $M$ columns (75% of active FFN).
 
@@ -45,7 +45,7 @@ All models are strictly **iso-FLOP matched on active compute** (`~12.8M` active 
 | Model | Total / Active | Val Loss (PPL) | EN | RU | CODE | MATH | Unique Experts / Layer |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **Dense** | 12.8M / 12.8M | 4.545 (94.2) | 146.4 | 97.9 | 55.8 | 98.4 | — |
-| **AoE / DoubleRouter v4** (`M=8/32`) | 50.3M / 12.9M | **4.453 (85.9)** | **134.0** | **79.1** | **54.5** | **94.1** | **7.86 / 32 (25%)** |
+| **DoubleRouter v4** (`M=8/32`) | 50.3M / 12.9M | **4.453 (85.9)** | **134.0** | **79.1** | **54.5** | **94.1** | **7.86 / 32 (25%)** |
 | **Classic Token-MoE** (`E=32`) | 50.3M / 12.9M | 4.247 (69.9) | 114.3 | 71.3 | 39.0 | 75.1 | 30.2 / 32 (94%+) |
 
 *Closes **31.0%** of the `Dense → Token-MoE(E=32)` gap overall (**67.2%** on Russian) while bounding loaded experts to strictly **25%** per request.*
@@ -57,7 +57,7 @@ To verify that Coarse Router specialization is genuinely **semantic** (and not j
 | Model | Total / Active | Val Loss (PPL) | WIKI | FICTION | MEDICAL | LEGAL | Unique Experts / Layer |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **Dense** | 12.8M / 12.8M | 4.410 (82.3) | 130.3 | 103.5 | 101.0 | 33.6 | — |
-| **AoE / DoubleRouter v4** (`M=8/32`) | 50.3M / 12.9M | **4.359 (78.2)** | **125.9** | **98.0** | **96.2** | **31.4** | **7.98 / 32 (25%)** |
+| **DoubleRouter v4** (`M=8/32`) | 50.3M / 12.9M | **4.359 (78.2)** | **125.9** | **98.0** | **96.2** | **31.4** | **7.98 / 32 (25%)** |
 | **Classic Token-MoE** (`E=32`) | 50.3M / 12.9M | 4.225 (68.4) | 105.9 | 88.8 | 81.4 | 28.5 | **30.24 / 32 (94.5%)** |
 
 *Closes **27.5%** of the gap and beats `Dense` on **4/4** pure-English topics (`purity = 0.556`), while Classic Token-MoE touches **94.5%** of all experts per layer.*
@@ -92,9 +92,9 @@ Because knowledge self-organizes into vertical columns without supervision, we t
 
 Measured on **RTX 4060 + real cold-cache local disk** (`32L`, `512 MB` working set = `8/32` experts/layer) driven by **real routing traces** recorded from the trained `Token-MoE (E=32)` model:
 - **Real Warm 8-slot LRU hit rate** of Classic Token-MoE: **`43.3%`** (multi-domain) / **`41.1%`** (pure English).
-- **AoE / DoubleRouter v4** (`512 MB` loaded contiguously once in `1.00 s` @ `511 MB/s`, **0 SSD reads during decode**): **`20.38 tok/s`**.
-- **Classic Token-MoE + Warm 8/32 LRU Cache**: **`3.07 tok/s`** (**AoE is 6.6× faster**).
-- **Classic Token-MoE (cold stream)**: **`1.85 tok/s`** (**AoE is 11.0× faster**).
+- **DoubleRouter v4** (`512 MB` loaded contiguously once in `1.00 s` @ `511 MB/s`, **0 SSD reads during decode**): **`20.38 tok/s`**.
+- **Classic Token-MoE + Warm 8/32 LRU Cache**: **`3.07 tok/s`** (**DoubleRouter is 6.6× faster**).
+- **Classic Token-MoE (cold stream)**: **`1.85 tok/s`** (**DoubleRouter is 11.0× faster**).
 
 ---
 
@@ -110,13 +110,13 @@ Exact footprint of the 14-layer (`2 Dense + 12 MoE`, `d_model=512`, `vocab=32768
 | **Active Compute / Token** | Core + `K=3` active experts (`21.23M`) | **64.75M** | — | — |
 | **Full Model on Disk** | Core + all `32` vertical columns (`226.49M`) | **270.01M** | 540 MB | **135 MB** |
 
-> **Deployment Flexibility:** Because each vertical column is self-contained (`3.5 MB` in INT4) and prunes cleanly with ~0% degradation, AoE works naturally across both consumer GPUs (8–16 GB VRAM + NVMe SSD) and RAM-constrained edge devices — allowing domain- or language-specific column bundles to be loaded on demand or shipped as standalone compact models.
+> **Deployment Flexibility:** Because each vertical column is self-contained (`3.5 MB` in INT4) and prunes cleanly with ~0% degradation, DoubleRouter works naturally across both consumer GPUs (8–16 GB VRAM + NVMe SSD) and RAM-constrained edge devices — allowing domain- or language-specific column bundles to be loaded on demand or shipped as standalone compact models.
 
 ---
 
 ## Repository Layout & Quick Start
 
-- `model.py` — Iso-FLOP `Dense`, `Token-MoE`, and `DoubleRouter` (AoE v4 recipe, BF16 `F.grouped_mm`).
+- `model.py` — Iso-FLOP `Dense`, `Token-MoE`, and `DoubleRouter` (v4 recipe, BF16 `F.grouped_mm`).
 - `prepare_data.py` / `prepare_en_topics.py` — Multi-domain (`EN/RU/Code/Math`) and pure-English (`wiki/fiction/medical/legal`) dataset builders + 8K BPE tokenizer.
 - `train_eval.py` — Local RTX 4060 trainer, causality & gradient checks, and held-out validation.
 - `analyze.py` / `analyze_en_topics.py` — Coarse routing heatmaps, REAP pruning/anti-pruning ablations, and real disk I/O micro-benchmarks.
