@@ -105,6 +105,10 @@ Trained from scratch on the 4-domain corpus (`EN / RU / CODE / MATH`, `20.46M` t
 
 **Takeaway:** Both heuristic thresholds were baited by the 8-token insert trap (`32.8%–78.6%` false switches) and scored *worse* on total cost than never switching (`4.5977` vs `4.5970`). The jointly trained `SwitchGateHead` matched the Oracle's false-positive rate (`1.1%` vs `1.1%` on the trap — **30× fewer false alarms than heuristic**), fired on **78% of oracle-profitable switches** (`38.6% / 49.7%`), and closed **71% of the total-cost gap to the theoretical Oracle** (`4.5970 → 4.5757` vs `4.5670`).
 
+![20M Joint CoarseRouter & Loss-Aware SwitchGate Heatmaps](beta/results_20m_switch/heatmap_20m_switch.png)
+
+*Panel A confirms crisp block-diagonal vertical specialization (`EN: C9/C10`, `RU: C4/C5`, `CODE: C8/C7`, `MATH: C1/C15`) survives joint `SwitchGate` training intact. Panels B & C show that `SwitchGate` learns the asymmetric economic map of domain transitions: firing `98–100%` on high-loss shifts (`→RU`, `ΔL = +0.37..+0.41`), `45–57%` near the `λ_io = 0.12` boundary (`→CODE`, `ΔL = +0.11..+0.13`), and staying nearly silent (`0–3%`) on same-domain continuations and low-penalty shifts (`→EN`, `ΔL < 0.12`).*
+
 ---
 
 ## 4. Next Steps When Scaling Up (Post-Beta)
