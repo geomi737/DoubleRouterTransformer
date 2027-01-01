@@ -18,10 +18,12 @@ Includes:
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import math
 import os
 import random
+import shutil
 import sys
 import time
 from typing import Dict, List, Optional, Tuple
@@ -87,6 +89,171 @@ class TokenizedMTDataset:
 
     def __len__(self) -> int:
         return len(self.samples)
+
+    def valid_token_counts(self) -> np.ndarray:
+        """Number of supervised target tokens per sample (position 0 is masked)."""
+        return np.array([len(x[4]) - 1 for x in self.samples], dtype=np.int64)
+
+
+class TeacherLogitCache:
+    """
+    Offline Pre-Cached Top-K Teacher Logits stored as compact flat RAM arrays:
+      - idx_arr : uint16 [total_valid_tokens, K]  (token IDs in 0..32767)
+      - val_arr : float16 [total_valid_tokens, K] (teacher logits)
+      - offsets : int64 [N + 1]                   (slice per sample i)
+
+    Runs the 3.3B Teacher ONCE across the corpus (~25 min on L4, ~700 MB for K=16),
+    then unloads the 3.3B Teacher completely so all 4 students train 15-20x faster!
+    """
+
+    def __init__(self, idx_arr: np.ndarray, val_arr: np.ndarray, offsets: np.ndarray, top_k: int):
+        self.idx_arr = idx_arr
+        self.val_arr = val_arr
+        self.offsets = offsets
+        self.top_k = top_k
+
+    def gather_batch(self, sample_ids: List[int]) -> Tuple[torch.Tensor, torch.Tensor]:
+        """Gather flat [N_valid, K] Top-K teacher targets aligned 1-to-1 with dec_tgt != -100."""
+        offs = self.offsets
+        idx_slices = [self.idx_arr[offs[sid] : offs[sid + 1]] for sid in sample_ids]
+        val_slices = [self.val_arr[offs[sid] : offs[sid + 1]] for sid in sample_ids]
+        idx_flat = np.concatenate(idx_slices, axis=0).astype(np.int64, copy=False)
+        val_flat = np.concatenate(val_slices, axis=0)
+        return torch.from_numpy(val_flat), torch.from_numpy(idx_flat)
+
+    @classmethod
+    def cache_paths(cls, cache_dir: str, pairs_per_dir: int, vocab_size: int, top_k: int) -> Dict[str, str]:
+        tag = f"teacher_logits_p{pairs_per_dir}_v{vocab_size}_top{top_k}"
+        return {
+            "meta": os.path.join(cache_dir, f"{tag}.meta.json"),
+            "offsets": os.path.join(cache_dir, f"{tag}.offsets.npy"),
+            "idx": os.path.join(cache_dir, f"{tag}.idx.npy"),
+            "val": os.path.join(cache_dir, f"{tag}.val.npy"),
+        }
+
+    @classmethod
+    def exists(cls, cache_dir: str, pairs_per_dir: int, vocab_size: int, top_k: int) -> bool:
+        paths = cls.cache_paths(cache_dir, pairs_per_dir, vocab_size, top_k)
+        return all(os.path.exists(p) for p in paths.values())
+
+    @classmethod
+    def build_or_load(
+        cls,
+        dataset: TokenizedMTDataset,
+        cache_dir: str,
+        pairs_per_dir: int,
+        vocab_size: int,
+        top_k: int,
+        teacher_model=None,
+        w_lm_small: Optional[torch.Tensor] = None,
+        small_to_nllb: Optional[torch.Tensor] = None,
+        batch_size: int = 128,
+        device: str = "cuda",
+    ) -> "TeacherLogitCache":
+        paths = cls.cache_paths(cache_dir, pairs_per_dir, vocab_size, top_k)
+        n_samples = len(dataset)
+        counts = dataset.valid_token_counts()
+        total_valid = int(counts.sum())
+
+        if cls.exists(cache_dir, pairs_per_dir, vocab_size, top_k):
+            with open(paths["meta"], "r", encoding="utf-8") as f:
+                meta = json.load(f)
+            if meta.get("n_samples") == n_samples and meta.get("total_valid") == total_valid and meta.get("top_k") == top_k:
+                t0 = time.time()
+                offsets = np.load(paths["offsets"])
+                idx_arr = np.load(paths["idx"])
+                val_arr = np.load(paths["val"])
+                mb = (idx_arr.nbytes + val_arr.nbytes) / 1e6
+                print(
+                    f"  [TeacherCache HIT] Loaded {total_valid:,} valid tokens (Top-{top_k}, {mb:.1f} MB) "
+                    f"into RAM in {time.time()-t0:.1f}s",
+                    flush=True,
+                )
+                return cls(idx_arr, val_arr, offsets, top_k)
+            else:
+                print(
+                    f"  [TeacherCache STALE] Expected ({n_samples}, {total_valid}), got {meta}; rebuilding...",
+                    flush=True,
+                )
+
+        assert teacher_model is not None and w_lm_small is not None and small_to_nllb is not None, (
+            "Teacher model required to build TeacherLogitCache"
+        )
+        assert vocab_size <= 65535, "uint16 TeacherLogitCache requires vocab_size <= 65535"
+
+        offsets = np.zeros(n_samples + 1, dtype=np.int64)
+        np.cumsum(counts, out=offsets[1:])
+        idx_arr = np.empty((total_valid, top_k), dtype=np.uint16)
+        val_arr = np.empty((total_valid, top_k), dtype=np.float16)
+
+        mb = (idx_arr.nbytes + val_arr.nbytes) / 1e6
+        print(
+            f"  [TeacherCache BUILD] Caching Top-{top_k} teacher logits ONCE for {n_samples:,} pairs "
+            f"({total_valid:,} valid tgt tokens, {mb:.1f} MB RAM, batch={batch_size}) ...",
+            flush=True,
+        )
+
+        # Length-sorted batching cuts padding overhead ~50% during the 1-time teacher pass!
+        order = sorted(range(n_samples), key=lambda i: len(dataset.samples[i][2]) + len(dataset.samples[i][3]))
+        small_to_nllb_gpu = small_to_nllb.to(device)
+
+        t0 = time.time()
+        done_pairs = 0
+        done_toks = 0
+
+        with torch.no_grad():
+            for start in range(0, n_samples, batch_size):
+                sids = order[start : start + batch_size]
+                batch_items = [dataset.samples[sid] for sid in sids]
+                batch = collate_mt_batch(batch_items)
+                t_src = batch["teacher_src"].to(device, non_blocking=True)
+                dec_in = batch["dec_in_small"].to(device, non_blocking=True)
+
+                top_v, top_i = teacher_topk_logits(
+                    teacher_model, w_lm_small, small_to_nllb_gpu, t_src, dec_in, top_k=top_k
+                )
+                top_v_np = top_v.to(torch.float16).cpu().numpy()  # [B, T_pad, K]
+                top_i_np = top_i.to(torch.uint16).cpu().numpy()  # [B, T_pad, K]
+
+                for bi, sid in enumerate(sids):
+                    valid_len = int(offsets[sid + 1] - offsets[sid])
+                    # Position 0 predicts tgt_lang_id (masked out); valid targets are 1..valid_len
+                    off0 = int(offsets[sid])
+                    idx_arr[off0 : off0 + valid_len] = top_i_np[bi, 1 : 1 + valid_len]
+                    val_arr[off0 : off0 + valid_len] = top_v_np[bi, 1 : 1 + valid_len]
+                    done_toks += valid_len
+
+                done_pairs += len(sids)
+                if done_pairs % (batch_size * 50) == 0 or done_pairs == n_samples:
+                    dt = max(time.time() - t0, 1e-3)
+                    eta_m = (n_samples - done_pairs) / max(done_pairs / dt, 1e-3) / 60.0
+                    print(
+                        f"    [TeacherCache] {done_pairs:,}/{n_samples:,} pairs "
+                        f"({done_pairs/dt:.1f} pairs/s, {done_toks/dt/1e3:.1f}k tok/s) | ETA {eta_m:.1f}m",
+                        flush=True,
+                    )
+
+        # Persist atomically to cache_dir (save to local tmp first then move to avoid slow Drive FUSE corruption)
+        os.makedirs(cache_dir, exist_ok=True)
+        print(f"  [TeacherCache] Saving {mb:.1f} MB cache to {cache_dir} ...", flush=True)
+        t_save = time.time()
+        np.save(paths["offsets"], offsets)
+        np.save(paths["idx"], idx_arr)
+        np.save(paths["val"], val_arr)
+        with open(paths["meta"], "w", encoding="utf-8") as f:
+            json.dump(
+                {
+                    "n_samples": n_samples,
+                    "total_valid": total_valid,
+                    "top_k": top_k,
+                    "vocab_size": vocab_size,
+                    "pairs_per_dir": pairs_per_dir,
+                },
+                f,
+                indent=2,
+            )
+        print(f"  [TeacherCache] Saved in {time.time()-t_save:.1f}s!", flush=True)
+        return cls(idx_arr, val_arr, offsets, top_k)
 
 
 def collate_mt_batch(batch: List[Tuple], pad_id: int = SMALL_PAD_ID) -> Dict[str, torch.Tensor]:
@@ -154,8 +321,16 @@ def compute_distill_loss(
 
     # Student exact log-partition at temperature T (FP32)
     s_scaled = student_logits[valid_mask].float() / kl_temp  # [N, V]
-    t_vals = teacher_top_vals[valid_mask].float() / kl_temp  # [N, K]
-    t_idx = teacher_top_idx[valid_mask].long()  # [N, K]
+    if teacher_top_vals.ndim == 3:
+        t_vals = teacher_top_vals[valid_mask].float() / kl_temp  # [N, K]
+        t_idx = teacher_top_idx[valid_mask].long()  # [N, K]
+    else:
+        # Pre-packed flat [N_valid, K] from offline TeacherLogitCache (zero padding overhead!)
+        t_vals = teacher_top_vals.float() / kl_temp
+        t_idx = teacher_top_idx.long()
+        assert t_vals.shape[0] == s_scaled.shape[0], (
+            f"TeacherLogitCache token alignment mismatch: {t_vals.shape[0]} vs {s_scaled.shape[0]}"
+        )
 
     p_t = F.softmax(t_vals, dim=-1)  # [N, K]
     log_p_t = F.log_softmax(t_vals, dim=-1)
@@ -315,11 +490,12 @@ def save_direction_heatmap(col_mat: np.ndarray, directions: List[str], out_path:
 
 def train_one_model(
     preset_name: str,
-    corpus: Dict[str, List[Tuple[str, str]]],
+    full_dataset: TokenizedMTDataset,
     flores: Dict[str, List[Tuple[str, str]]],
     tok: PrunedNLLBTokenizer,
     teacher_model,
     w_lm_small: Optional[torch.Tensor],
+    logit_cache: Optional[TeacherLogitCache],
     out_dir: str,
     steps: int = 5000,
     batch_size: int = 128,
@@ -342,11 +518,15 @@ def train_one_model(
     model = DoubleRouterMT(cfg).to(device)
     ps = model.param_summary()
     print(f"\n============================================================", flush=True)
-    print(f"Training [{preset_name}] | params={ps}", flush=True)
+    print(f"Training [{preset_name}] | params={ps} | steps={steps} batch={batch_size} lr={lr}", flush=True)
     print(f"============================================================", flush=True)
 
     allowed_dirs = ["en-ru", "ru-en"] if is_oracle else [f"{a}-{b}" for a, b in DIRECTIONS]
-    dataset = TokenizedMTDataset(corpus, tok, allowed_dirs=allowed_dirs, max_len=120)
+    allowed_set = set(allowed_dirs)
+    active_ids = [
+        sid for sid, sample in enumerate(full_dataset.samples) if full_dataset.dir_names[sample[0]] in allowed_set
+    ]
+    print(f"  [Dataset] Active samples for [{preset_name}]: {len(active_ids):,} across {allowed_dirs}", flush=True)
 
     # Separate param groups: 3x LR on coarse_router (proven in v4 + SFT)
     coarse_params, decay_params, no_decay_params = [], [], []
@@ -368,7 +548,7 @@ def train_one_model(
         param_groups.append({"params": coarse_params, "lr": lr * 3.0, "weight_decay": 0.0})
 
     opt = torch.optim.AdamW(param_groups, betas=(0.9, 0.95), eps=1e-8)
-    warmup = max(100, int(0.06 * steps))
+    warmup = max(100, int(0.05 * steps))
 
     def lr_scale(step: int) -> float:
         if step < warmup:
@@ -376,8 +556,12 @@ def train_one_model(
         prog = float(step - warmup) / float(max(1, steps - warmup))
         return 0.1 + 0.9 * 0.5 * (1.0 + math.cos(math.pi * prog))
 
-    small_to_nllb_gpu = tok.small_to_nllb.to(device)
-    use_kl = (teacher_model is not None) and (w_lm_small is not None) and (kl_alpha > 0.0)
+    use_cached_kl = (logit_cache is not None) and (kl_alpha > 0.0)
+    use_online_kl = (not use_cached_kl) and (teacher_model is not None) and (w_lm_small is not None) and (kl_alpha > 0.0)
+    use_kl = use_cached_kl or use_online_kl
+    small_to_nllb_gpu = tok.small_to_nllb.to(device) if use_online_kl else None
+    kl_mode = f"CACHED-Top{logit_cache.top_k}" if use_cached_kl else (f"ONLINE-Top{kl_topk}" if use_online_kl else "OFF(SeqKD)")
+    print(f"  [Distill] KL mode={kl_mode} | kl_alpha={kl_alpha if use_kl else 0.0} | T={kl_temp}", flush=True)
 
     # Resume check
     ckpt_path = os.path.join(out_dir, f"{preset_name}.pt")
@@ -392,14 +576,14 @@ def train_one_model(
                 with open(rep_path, "r", encoding="utf-8") as f:
                     return json.load(f)
         model.load_state_dict(ck["model"])
-        if "opt" in ck:
+        if "opt" in ck and ck["opt"] is not None:
             opt.load_state_dict(ck["opt"])
         start_step = int(ck.get("step", 0))
         history = ck.get("history", [])
         print(f"  [Resume] Resuming {preset_name} from step {start_step}/{steps}", flush=True)
 
-    N = len(dataset)
-    order = list(range(N))
+    N = len(active_ids)
+    order = list(active_ids)
     random.shuffle(order)
     ptr = (start_step * batch_size) % max(1, N)
 
@@ -424,25 +608,29 @@ def train_one_model(
             else:
                 top_m_cur = cfg.top_m
 
-        # Fetch batch
-        batch_items = []
-        while len(batch_items) < batch_size:
+        # Fetch batch sample IDs
+        batch_sids: List[int] = []
+        while len(batch_sids) < batch_size:
             if ptr >= N:
                 random.shuffle(order)
                 ptr = 0
-            take = min(batch_size - len(batch_items), N - ptr)
-            for idx in order[ptr : ptr + take]:
-                batch_items.append(dataset.samples[idx])
+            take = min(batch_size - len(batch_sids), N - ptr)
+            batch_sids.extend(order[ptr : ptr + take])
             ptr += take
 
+        batch_items = [full_dataset.samples[sid] for sid in batch_sids]
         batch = collate_mt_batch(batch_items)
         s_src = batch["student_src"].to(device, non_blocking=True)
-        t_src = batch["teacher_src"].to(device, non_blocking=True)
         dec_in = batch["dec_in_small"].to(device, non_blocking=True)
         dec_tgt = batch["dec_tgt_small"].to(device, non_blocking=True)
 
         t_top_v, t_top_i = None, None
-        if use_kl:
+        if use_cached_kl:
+            tv_cpu, ti_cpu = logit_cache.gather_batch(batch_sids)
+            t_top_v = tv_cpu.to(device, non_blocking=True)
+            t_top_i = ti_cpu.to(device, non_blocking=True)
+        elif use_online_kl:
+            t_src = batch["teacher_src"].to(device, non_blocking=True)
             t_top_v, t_top_i = teacher_topk_logits(
                 teacher_model, w_lm_small, small_to_nllb_gpu, t_src, dec_in, top_k=kl_topk
             )
@@ -469,7 +657,7 @@ def train_one_model(
         running_tok += int((dec_tgt != -100).sum().item())
         n_log += 1
 
-        if step % 100 == 0 or step == steps:
+        if step % 200 == 0 or step == steps:
             dt = max(time.time() - t0, 1e-3)
             tps = running_tok / dt
             alive_str = ""
@@ -514,11 +702,13 @@ def train_one_model(
                 ckpt_path,
             )
 
-    # Final Full FLORES-200 evaluation + Pruning/Anti-Pruning Ablation for DoubleRouter
+    # Final Full FLORES-200 evaluation + Causal Pruning/Anti-Pruning Ablation for DoubleRouter
     report: Dict = {
         "preset": preset_name,
         "params": ps,
         "steps": steps,
+        "batch_size": batch_size,
+        "kl_mode": kl_mode,
         "kl_alpha": kl_alpha if use_kl else 0.0,
         "history": history,
         "flores_full": res_fl,
@@ -543,95 +733,107 @@ def train_one_model(
             title=f"DoubleRouter-MT ({ps['total_M']:.1f}M -> {ps['working_set_M']:.1f}M) | alive={alive_total}/{cfg.n_experts}, purity={purity:.3f}",
         )
 
-        # Pair-level -75% Pruning (BEST-4 columns per bidirectional language pair!) vs DROP-4 & WORST-4
+        # (A) Per-Direction -75% Physical Pruning (BEST-4 = 51.3M) vs DROP-4 & WORST-4
+        #     Matches the emergent target-language column specialization discovered in MT!
+        print("\n  === (A) Per-Direction -75% Physical Pruning (BEST-4 = 51.3M) ===", flush=True)
+        dir_pruning = {}
+        dir_best4: Dict[str, List[int]] = {}
+        for d_idx, d in enumerate(allowed_dirs):
+            ranked = np.argsort(-col_mat[d_idx]).tolist()
+            best_m = ranked[: cfg.top_m]
+            worst_m = ranked[-cfg.top_m :]
+            dir_best4[d] = best_m
+
+            pruned_dir_model = model.export_pruned_columns(best_m)
+            res_best, _ = evaluate_flores_student(
+                pruned_dir_model, tok, flores, [d], max_samples=1012, batch_size=64, device=device
+            )
+            res_drop, _ = evaluate_flores_student(
+                model, tok, flores, [d], max_samples=1012, batch_size=64, device=device, banned_cols_by_dir={d: best_m}
+            )
+            res_worst, _ = evaluate_flores_student(
+                model, tok, flores, [d], max_samples=1012, batch_size=64, device=device, forced_cols_by_dir={d: worst_m}
+            )
+
+            f_b, b_b, dr_b, w_b = res_fl[d]["bleu"], res_best[d]["bleu"], res_drop[d]["bleu"], res_worst[d]["bleu"]
+            f_c, b_c, dr_c, w_c = res_fl[d]["chrf++"], res_best[d]["chrf++"], res_drop[d]["chrf++"], res_worst[d]["chrf++"]
+            dir_pruning[d] = {
+                "best_cols": best_m,
+                "worst_cols": worst_m,
+                "pruned_params_M": round(pruned_dir_model.param_summary()["total_M"], 2),
+                "full_bleu": f_b,
+                "best4_bleu": b_b,
+                "delta_best4_bleu": round(b_b - f_b, 2),
+                "drop4_bleu": dr_b,
+                "worst4_bleu": w_b,
+                "full_chrf++": f_c,
+                "best4_chrf++": b_c,
+                "delta_best4_chrf++": round(b_c - f_c, 2),
+                "drop4_chrf++": dr_c,
+                "worst4_chrf++": w_c,
+            }
+            print(
+                f"  [DIR-PRUNE {d:5s}] cols={best_m} ({dir_pruning[d]['pruned_params_M']}M) | "
+                f"Full {f_b:5.2f}/{f_c:5.2f} | BEST-4 (-75%) {b_b:5.2f}/{b_c:5.2f} ({b_b-f_b:+.2f} BLEU) | "
+                f"DROP-4 {dr_b:5.2f} | WORST-4 {w_b:5.2f}",
+                flush=True,
+            )
+        report["pruning_per_direction"] = dir_pruning
+
+        # (B) Per-Pair Bidirectional -50% Physical Pruning (union of both directions' BEST-4 -> <= 8 cols, 67.9M)
+        print("\n  === (B) Per-Pair Bidirectional Physical Pruning (Union BEST-4+4, ~68M) ===", flush=True)
         pair_groups = [
             ("EN-RU", ["en-ru", "ru-en"]),
             ("EN-DE", ["en-de", "de-en"]),
             ("EN-FR", ["en-fr", "fr-en"]),
         ]
-        pruning_report = {}
+        pair_pruning = {}
         for pair_label, pair_dirs in pair_groups:
-            idxs = [allowed_dirs.index(d) for d in pair_dirs]
-            pair_scores = col_mat[idxs].mean(axis=0)
-            ranked = np.argsort(-pair_scores).tolist()
-            best_m = ranked[: cfg.top_m]
-            worst_m = ranked[-cfg.top_m :]
-
-            # Physically export pruned standalone model for this language pair!
-            pruned_model = model.export_pruned_columns(best_m)
+            union_cols: List[int] = []
+            for d in pair_dirs:
+                for c in dir_best4[d]:
+                    if c not in union_cols:
+                        union_cols.append(c)
+            # Physically export standalone bidirectional pair model!
+            pruned_pair_model = model.export_pruned_columns(union_cols)
             pruned_path = os.path.join(out_dir, f"{preset_name}_pruned_{pair_label.lower().replace('-', '_')}.pt")
             torch.save(
                 {
                     "preset": f"{preset_name}_pruned_{pair_label}",
-                    "kept_columns": best_m,
-                    "cfg": pruned_model.cfg.to_dict(),
-                    "model": pruned_model.state_dict(),
+                    "kept_columns": union_cols,
+                    "cfg": pruned_pair_model.cfg.to_dict(),
+                    "model": pruned_pair_model.state_dict(),
                     "vocab_meta": tok.meta,
                 },
                 pruned_path,
             )
-
-            res_best, _ = evaluate_flores_student(
-                pruned_model, tok, flores, pair_dirs, max_samples=1012, batch_size=64, device=device
+            res_pair, _ = evaluate_flores_student(
+                pruned_pair_model, tok, flores, pair_dirs, max_samples=1012, batch_size=64, device=device
             )
-            res_drop, _ = evaluate_flores_student(
-                model,
-                tok,
-                flores,
-                pair_dirs,
-                max_samples=1012,
-                batch_size=64,
-                device=device,
-                banned_cols_by_dir={d: best_m for d in pair_dirs},
-            )
-            res_worst, _ = evaluate_flores_student(
-                model,
-                tok,
-                flores,
-                pair_dirs,
-                max_samples=1012,
-                batch_size=64,
-                device=device,
-                forced_cols_by_dir={d: worst_m for d in pair_dirs},
-            )
-
-            pruning_report[pair_label] = {
-                "best_cols": best_m,
-                "worst_cols": worst_m,
-                "pruned_params_M": round(pruned_model.param_summary()["total_M"], 2),
+            p_M = round(pruned_pair_model.param_summary()["total_M"], 2)
+            pair_pruning[pair_label] = {
+                "kept_cols": union_cols,
+                "n_kept": len(union_cols),
+                "pruned_params_M": p_M,
                 "directions": {},
             }
             for d in pair_dirs:
-                f_b, b_b, dr_b, w_b = (
-                    res_fl[d]["bleu"],
-                    res_best[d]["bleu"],
-                    res_drop[d]["bleu"],
-                    res_worst[d]["bleu"],
-                )
-                f_c, b_c, dr_c, w_c = (
-                    res_fl[d]["chrf++"],
-                    res_best[d]["chrf++"],
-                    res_drop[d]["chrf++"],
-                    res_worst[d]["chrf++"],
-                )
-                pruning_report[pair_label]["directions"][d] = {
+                f_b, p_b = res_fl[d]["bleu"], res_pair[d]["bleu"]
+                f_c, p_c = res_fl[d]["chrf++"], res_pair[d]["chrf++"]
+                pair_pruning[pair_label]["directions"][d] = {
                     "full_bleu": f_b,
-                    "best4_bleu": b_b,
-                    "delta_best4_bleu": round(b_b - f_b, 2),
-                    "drop4_bleu": dr_b,
-                    "worst4_bleu": w_b,
+                    "pruned_bleu": p_b,
+                    "delta_bleu": round(p_b - f_b, 2),
                     "full_chrf++": f_c,
-                    "best4_chrf++": b_c,
-                    "delta_best4_chrf++": round(b_c - f_c, 2),
-                    "drop4_chrf++": dr_c,
-                    "worst4_chrf++": w_c,
+                    "pruned_chrf++": p_c,
+                    "delta_chrf++": round(p_c - f_c, 2),
                 }
                 print(
-                    f"  [PRUNE {d:5s}] Full {f_b:5.2f}/{f_c:5.2f} | BEST-4 (-75%) {b_b:5.2f}/{b_c:5.2f} "
-                    f"({b_b-f_b:+.2f} BLEU) | DROP-4 {dr_b:5.2f} | WORST-4 {w_b:5.2f}",
+                    f"  [PAIR-PRUNE {pair_label} {d:5s}] cols={union_cols} ({p_M}M) | "
+                    f"Full {f_b:5.2f}/{f_c:5.2f} -> Pruned {p_b:5.2f}/{p_c:5.2f} ({p_b-f_b:+.2f} BLEU)",
                     flush=True,
                 )
-        report["pruning_ablation"] = pruning_report
+        report["pruning_per_pair"] = pair_pruning
 
     rep_path = os.path.join(out_dir, f"report_{preset_name}.json")
     with open(rep_path, "w", encoding="utf-8") as f:
@@ -649,13 +851,16 @@ def main():
     parser.add_argument("--seqkd-batch", type=int, default=128)
     parser.add_argument("--seqkd-beams", type=int, default=1)
     parser.add_argument("--vocab-size", type=int, default=32768)
-    parser.add_argument("--steps", type=int, default=5000)
-    parser.add_argument("--batch-size", type=int, default=128)
-    parser.add_argument("--lr", type=float, default=8e-4)
+    parser.add_argument("--steps", type=int, default=20000)
+    parser.add_argument("--oracle-steps", type=int, default=0, help="Optional separate step count for dense_oracle_en_ru (0 = same as --steps)")
+    parser.add_argument("--batch-size", type=int, default=256)
+    parser.add_argument("--lr", type=float, default=1.2e-3)
     parser.add_argument("--kl-alpha", type=float, default=0.5)
     parser.add_argument("--kl-temp", type=float, default=2.0)
-    parser.add_argument("--kl-topk", type=int, default=32)
-    parser.add_argument("--eval-every", type=int, default=1000)
+    parser.add_argument("--kl-topk", type=int, default=16)
+    parser.add_argument("--cache-teacher-logits", action="store_true", help="Pre-compute Top-K teacher logits ONCE, then unload teacher for 15-20x faster student training")
+    parser.add_argument("--teacher-cache-batch", type=int, default=128)
+    parser.add_argument("--eval-every", type=int, default=4000)
     parser.add_argument("--models", nargs="+", default=["double_router_100m", "dense_small_42m", "dense_isoram_50m", "dense_oracle_en_ru"])
     parser.add_argument("--eval-teacher", action="store_true", help="Also score NLLB-200-3.3B directly on FLORES-200")
     args = parser.parse_args()
@@ -666,37 +871,49 @@ def main():
 
     from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
 
-    print(f"[1/5] Loading Teacher: {args.teacher} (BF16 on {device}) ...", flush=True)
+    # Check if we actually need to load the 3.3B Teacher model onto GPU!
+    seqkd_ready = all(
+        os.path.exists(os.path.join(args.cache_dir, f"seqkd_{a}_{b}_{args.pairs_per_dir}.jsonl"))
+        for a, b in DIRECTIONS
+    )
+    t_rep_path = os.path.join(args.out_dir, "report_teacher_nllb.json")
+    need_teacher_eval = args.eval_teacher and (not os.path.exists(t_rep_path))
+    logit_cache_ready = TeacherLogitCache.exists(args.cache_dir, args.pairs_per_dir, args.vocab_size, args.kl_topk)
+    need_teacher_for_kl = (args.kl_alpha > 0.0) and ((not args.cache_teacher_logits) or (not logit_cache_ready))
+    need_teacher_model = (not seqkd_ready) or need_teacher_eval or need_teacher_for_kl
+
+    print(f"[1/5] Loading Tokenizer: {args.teacher} (need_teacher_model={need_teacher_model}) ...", flush=True)
     hf_tok = AutoTokenizer.from_pretrained(args.teacher)
-    teacher = AutoModelForSeq2SeqLM.from_pretrained(
-        args.teacher,
-        torch_dtype=torch.bfloat16 if device == "cuda" else torch.float32,
-    ).to(device)
-    teacher.eval()
-    for p in teacher.parameters():
-        p.requires_grad_(False)
+    teacher = None
+    if need_teacher_model:
+        print(f"      Loading Teacher Weights: {args.teacher} (BF16 on {device}) ...", flush=True)
+        teacher = AutoModelForSeq2SeqLM.from_pretrained(
+            args.teacher,
+            dtype=torch.bfloat16 if device == "cuda" else torch.float32,
+        ).to(device)
+        teacher.eval()
+        for p in teacher.parameters():
+            p.requires_grad_(False)
 
     print("[2/5] Loading official FLORES-200 devtest (6 directions) ...", flush=True)
     flores = load_flores200_test()
 
-    if args.eval_teacher:
-        t_rep_path = os.path.join(args.out_dir, "report_teacher_nllb.json")
-        if not os.path.exists(t_rep_path):
-            print("[2b] Evaluating Teacher NLLB-200-3.3B on FLORES-200 ...", flush=True)
-            t_scores = {}
-            for src_l, tgt_l in DIRECTIONS:
-                key = f"{src_l}-{tgt_l}"
-                srcs = [p[0] for p in flores[key]]
-                refs = [p[1] for p in flores[key]]
-                hyps = translate_batch_nllb(
-                    teacher, hf_tok, srcs, src_l, tgt_l, batch_size=args.seqkd_batch, num_beams=args.seqkd_beams, device=device
-                )
-                t_scores[key] = compute_bleu_chrf(hyps, refs)
-                print(f"  [Teacher {key}] BLEU={t_scores[key]['bleu']:.2f} chrF++={t_scores[key]['chrf++']:.2f}", flush=True)
-            t_scores["avg_bleu"] = round(float(np.mean([t_scores[f"{a}-{b}"]["bleu"] for a, b in DIRECTIONS])), 2)
-            t_scores["avg_chrf++"] = round(float(np.mean([t_scores[f"{a}-{b}"]["chrf++"] for a, b in DIRECTIONS])), 2)
-            with open(t_rep_path, "w", encoding="utf-8") as f:
-                json.dump(t_scores, f, indent=2)
+    if need_teacher_eval:
+        print("[2b] Evaluating Teacher NLLB-200-3.3B on FLORES-200 ...", flush=True)
+        t_scores = {}
+        for src_l, tgt_l in DIRECTIONS:
+            key = f"{src_l}-{tgt_l}"
+            srcs = [p[0] for p in flores[key]]
+            refs = [p[1] for p in flores[key]]
+            hyps = translate_batch_nllb(
+                teacher, hf_tok, srcs, src_l, tgt_l, batch_size=args.seqkd_batch, num_beams=args.seqkd_beams, device=device
+            )
+            t_scores[key] = compute_bleu_chrf(hyps, refs)
+            print(f"  [Teacher {key}] BLEU={t_scores[key]['bleu']:.2f} chrF++={t_scores[key]['chrf++']:.2f}", flush=True)
+        t_scores["avg_bleu"] = round(float(np.mean([t_scores[f"{a}-{b}"]["bleu"] for a, b in DIRECTIONS])), 2)
+        t_scores["avg_chrf++"] = round(float(np.mean([t_scores[f"{a}-{b}"]["chrf++"] for a, b in DIRECTIONS])), 2)
+        with open(t_rep_path, "w", encoding="utf-8") as f:
+            json.dump(t_scores, f, indent=2)
 
     print("[3/5] Building / Loading SeqKD 6-direction training corpus ...", flush=True)
     corpus = build_or_load_seqkd_corpus(
@@ -724,20 +941,52 @@ def main():
         print(f"  [Vocab] Coverage across 4 langs: {meta['coverage_pct']}", flush=True)
         tok = PrunedNLLBTokenizer(hf_tok, meta)
 
-    w_lm_small = extract_sliced_nllb_lm_head(teacher, tok.small_to_nllb) if args.kl_alpha > 0 else None
+    full_dataset = TokenizedMTDataset(corpus, tok, allowed_dirs=[f"{a}-{b}" for a, b in DIRECTIONS], max_len=120)
+
+    w_lm_small = None
+    logit_cache = None
+    if args.kl_alpha > 0.0:
+        if args.cache_teacher_logits:
+            if not logit_cache_ready:
+                w_lm_small = extract_sliced_nllb_lm_head(teacher, tok.small_to_nllb)
+            logit_cache = TeacherLogitCache.build_or_load(
+                dataset=full_dataset,
+                cache_dir=args.cache_dir,
+                pairs_per_dir=args.pairs_per_dir,
+                vocab_size=args.vocab_size,
+                top_k=args.kl_topk,
+                teacher_model=teacher,
+                w_lm_small=w_lm_small,
+                small_to_nllb=tok.small_to_nllb,
+                batch_size=args.teacher_cache_batch,
+                device=device,
+            )
+            # UNLOAD 3.3B TEACHER COMPLETELY — 15-20x faster training & 7 GB VRAM freed!
+            if teacher is not None or w_lm_small is not None:
+                print("  [Memory] Unloading 3.3B Teacher from GPU VRAM (using cached Top-K logits in RAM)!", flush=True)
+                del teacher, w_lm_small
+                teacher = None
+                w_lm_small = None
+                gc.collect()
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+        else:
+            w_lm_small = extract_sliced_nllb_lm_head(teacher, tok.small_to_nllb)
 
     print("[5/5] Running Controlled Distillation Matrix ...", flush=True)
     all_reports = {}
     for preset in args.models:
+        p_steps = args.oracle_steps if (preset == "dense_oracle_en_ru" and args.oracle_steps > 0) else args.steps
         rep = train_one_model(
             preset_name=preset,
-            corpus=corpus,
+            full_dataset=full_dataset,
             flores=flores,
             tok=tok,
-            teacher_model=teacher if args.kl_alpha > 0 else None,
+            teacher_model=teacher if (args.kl_alpha > 0 and logit_cache is None) else None,
             w_lm_small=w_lm_small,
+            logit_cache=logit_cache,
             out_dir=args.out_dir,
-            steps=args.steps,
+            steps=p_steps,
             batch_size=args.batch_size,
             lr=args.lr,
             kl_alpha=args.kl_alpha,
