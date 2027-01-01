@@ -127,6 +127,14 @@ To test whether Hungarian Vertical Alignment generalizes beyond 50M models, we e
 
 ![Granite-3.1 Retrofitted Column Heatmap](results_real_moe/granite_3.1_retrofitted_heatmap.png)
 
+4. **Granite-3.1 Retrofit v2 — Pinned Super-Columns + Hybrid `KL+CE` + Adaptive $M$ + Loss-Aware `SwitchGateHead` ([`retrofit_granite_v2.py`](retrofit_granite_v2.py), 30 min on RTX 4060, `5.07 GB` VRAM):**
+   - **Root-Cause Fix for No-Shared-Expert MoEs:** Automatically pinning the top `S=6` highest-load/consistent aligned vertical columns (`mean + p25` load, zero labels) as a **Virtual Shared Expert** (excluded from load-balancing `aux_loss`) slashed **Zero-Shot Step-0 `M=16/32` PPL by 10.8×** (`93.13 → 8.61`) — already beating finished v1 (`10.44`) before a single gradient step.
+   - **360-Step Hybrid `0.8*KL(T=1.0) + 0.2*CE` (`LoRA r=12` experts + `r=8` attn `o_proj`, `1.23M` tok):** Slashed the `M=16/32` (−50%) gap vs Teacher `3.52` by **>2.3×** (`+196.2%` → **`+84.8%`**, **`PPL 6.51`**, `code=2.88`, `math=3.56`, `ru=9.78`, `32/32` alive) with lossless domain pruning (`ru: −2.36%` vs `WORST-16: +415,051%`; `code: +0.51%` vs `+117,821%`; `math: −4.63%`; `legal: −0.04%`).
+   - **Zero-Shot Adaptive $M$ Sweep (at inference, no retraining):** `M=16: 6.51` (`+84.8%`) → **`M=20: 5.64`** (`+60.0%`, recovers dropped facts like `"chemical symbol for gold -> Au"`) → **`M=24: 4.97`** (`+41.1%`) → `M=32: 4.17` (`+18.4%`).
+   - **Loss-Aware `SwitchGateHead` (`λ_io = 0.15`, 28 s counterfactual training on Granite's `CoarseRouter`):** On held-out 6-domain switches (`A → B`), cuts `M=16` switch PPL by **−38%** (`16.92 → 10.47`), beats static, always-switch, and heuristic `CoarseOOP` baselines on total cost (`2.1824` vs `2.3207 / 2.2696 / 2.1887`), and spontaneously discovers Granite's cluster geometry (`0%` swaps on close pairs `CODE→MATH` / `MED→LEG`, `100%` on every `→RU` transition).
+
+![Granite-3.1 v2 3-Panel Column & SwitchGate Heatmap](results_real_moe_v2/granite_3.1_v2_3panel_heatmap.png)
+
 ---
 
 ## 3. 6-Domain Chat SFT & Live Causal Pruning Demo
@@ -277,7 +285,7 @@ Every experiment in this repository has a ready-to-run Colab/Jupyter notebook:
 
 - `infer.py` — Standalone one-file BF16 inference engine with KV-cache, auto-calibrated Expert HUD, and live `/prune` & `/drop` (supports native Base/SFT DoubleRouter checkpoints and retrofitted Granite-3.1 deltas).
 - `retrofit_moe.py` — Unsupervised Hungarian Vertical Alignment + Self-Distillation retrofit suite (`results_retrofit/`).
-- `retrofit_real_moe.py` & `retrofit_granite_distill.py` — Real 10T-token open-weights MoE alignment & `PURE-KL` LoRA distillation stress-test on `Granite-3.1-1B-A400M` (`results_real_moe/`).
+- `retrofit_real_moe.py`, `retrofit_granite_distill.py` & `retrofit_granite_v2.py` — Real 10T-token open-weights MoE alignment, v1 `PURE-KL` LoRA, and v2 Pinned Super-Columns + `KL+CE` + Adaptive $M$ + Loss-Aware `SwitchGateHead` on `Granite-3.1-1B-A400M` (`results_real_moe/`, `results_real_moe_v2/`).
 - `model.py` & `fast_double_router.py` — Iso-FLOP `Dense`, `Token-MoE`, `DoubleRouter` (v4), and `GQA + SWA` compatible variant.
 - `prepare_data.py` / `prepare_en_topics.py` / `train_eval.py` / `analyze.py` / `analyze_en_topics.py` / `make_charts.py` — 50M local RTX 4060 research & benchmark suite (`results/`, `results_en/`).
 - `train_phase1_gqa_swa.py` / `benchmark_phase1_cpu.py` / `make_phase1_chart.py` — GQA+SWA orthogonality verification (`results_phase1/`).

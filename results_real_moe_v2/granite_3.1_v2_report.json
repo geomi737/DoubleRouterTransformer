@@ -1,0 +1,377 @@
+{
+  "model_id": "ibm-granite/granite-3.1-1b-a400m-base",
+  "version": "v2_pinned_klce_switchgate",
+  "top_m": 16,
+  "pinned_cols": [
+    4,
+    10,
+    18,
+    29,
+    31,
+    25
+  ],
+  "steps": 360,
+  "lora_rank": 12,
+  "attn_lora_rank": 8,
+  "kl_weight": 0.8,
+  "ce_weight": 0.2,
+  "kl_temp": 1.0,
+  "teacher_val_ppl": 3.524,
+  "teacher_dom_ppl": {
+    "en_chat": 3.26,
+    "ru_chat": 5.73,
+    "code": 2.32,
+    "math": 1.51,
+    "medical": 2.75,
+    "legal": 10.65
+  },
+  "zeroshot_m16_ppl": 8.611,
+  "retrofit_val_ppl": 6.512,
+  "retrofit_gap_pct": 84.82,
+  "retrofit_dom_ppl": {
+    "en_chat": 7.01,
+    "ru_chat": 9.78,
+    "code": 2.88,
+    "math": 3.56,
+    "medical": 6.02,
+    "legal": 17.98
+  },
+  "purity_routable": 0.492,
+  "alive": 32,
+  "m_sweep": {
+    "12": {
+      "val_ppl": 8.529,
+      "gap_pct": 142.03,
+      "dom_ppl": {
+        "en_chat": 9.52,
+        "ru_chat": 11.78,
+        "code": 3.72,
+        "math": 4.58,
+        "medical": 8.53,
+        "legal": 23.6
+      }
+    },
+    "16": {
+      "val_ppl": 6.512,
+      "gap_pct": 84.82,
+      "dom_ppl": {
+        "en_chat": 7.01,
+        "ru_chat": 9.78,
+        "code": 2.88,
+        "math": 3.56,
+        "medical": 6.02,
+        "legal": 17.98
+      }
+    },
+    "20": {
+      "val_ppl": 5.637,
+      "gap_pct": 59.96,
+      "dom_ppl": {
+        "en_chat": 5.89,
+        "ru_chat": 9.08,
+        "code": 2.73,
+        "math": 3.02,
+        "medical": 4.56,
+        "legal": 15.94
+      }
+    },
+    "24": {
+      "val_ppl": 4.973,
+      "gap_pct": 41.14,
+      "dom_ppl": {
+        "en_chat": 4.96,
+        "ru_chat": 8.42,
+        "code": 2.64,
+        "math": 2.69,
+        "medical": 3.54,
+        "legal": 14.43
+      }
+    },
+    "32": {
+      "val_ppl": 4.172,
+      "gap_pct": 18.4,
+      "dom_ppl": {
+        "en_chat": 3.71,
+        "ru_chat": 7.42,
+        "code": 2.39,
+        "math": 2.23,
+        "medical": 2.97,
+        "legal": 12.1
+      }
+    }
+  },
+  "history": [
+    {
+      "step": 0,
+      "val_ppl": 8.611,
+      "val_ce": 2.153,
+      "purity_r": 0.513,
+      "dom_ppl": {
+        "en_chat": 9.56,
+        "ru_chat": 10.81,
+        "code": 3.54,
+        "math": 4.76,
+        "medical": 8.0,
+        "legal": 29.21
+      }
+    },
+    {
+      "step": 60,
+      "val_ppl": 7.532,
+      "val_ce": 2.0192,
+      "purity_r": 0.492,
+      "dom_ppl": {
+        "en_chat": 7.92,
+        "ru_chat": 11.69,
+        "code": 3.24,
+        "math": 3.86,
+        "medical": 7.0,
+        "legal": 22.6
+      }
+    },
+    {
+      "step": 120,
+      "val_ppl": 7.171,
+      "val_ce": 1.97,
+      "purity_r": 0.497,
+      "dom_ppl": {
+        "en_chat": 7.58,
+        "ru_chat": 11.69,
+        "code": 3.08,
+        "math": 3.62,
+        "medical": 6.86,
+        "legal": 20.07
+      }
+    },
+    {
+      "step": 180,
+      "val_ppl": 6.851,
+      "val_ce": 1.9244,
+      "purity_r": 0.499,
+      "dom_ppl": {
+        "en_chat": 7.33,
+        "ru_chat": 10.61,
+        "code": 3.0,
+        "math": 3.55,
+        "medical": 6.55,
+        "legal": 19.09
+      }
+    },
+    {
+      "step": 240,
+      "val_ppl": 6.613,
+      "val_ce": 1.889,
+      "purity_r": 0.493,
+      "dom_ppl": {
+        "en_chat": 7.13,
+        "ru_chat": 10.14,
+        "code": 2.92,
+        "math": 3.54,
+        "medical": 6.13,
+        "legal": 18.25
+      }
+    },
+    {
+      "step": 300,
+      "val_ppl": 6.575,
+      "val_ce": 1.8833,
+      "purity_r": 0.495,
+      "dom_ppl": {
+        "en_chat": 7.05,
+        "ru_chat": 9.95,
+        "code": 2.88,
+        "math": 3.56,
+        "medical": 6.18,
+        "legal": 18.23
+      }
+    },
+    {
+      "step": 360,
+      "val_ppl": 6.512,
+      "val_ce": 1.8737,
+      "purity_r": 0.492,
+      "dom_ppl": {
+        "en_chat": 7.01,
+        "ru_chat": 9.78,
+        "code": 2.88,
+        "math": 3.56,
+        "medical": 6.02,
+        "legal": 17.98
+      }
+    }
+  ],
+  "pruning": {
+    "en_chat": {
+      "teacher_ppl": 3.26,
+      "retrofit_full_ppl": 7.01,
+      "best_m_ppl": 7.9,
+      "best_m_delta_pct": 12.66,
+      "worst_m_ppl": 437.62,
+      "worst_m_delta_pct": 6142.78
+    },
+    "ru_chat": {
+      "teacher_ppl": 5.73,
+      "retrofit_full_ppl": 9.78,
+      "best_m_ppl": 9.55,
+      "best_m_delta_pct": -2.36,
+      "worst_m_ppl": 40601.78,
+      "worst_m_delta_pct": 415051.16
+    },
+    "code": {
+      "teacher_ppl": 2.32,
+      "retrofit_full_ppl": 2.88,
+      "best_m_ppl": 2.89,
+      "best_m_delta_pct": 0.51,
+      "worst_m_ppl": 3396.13,
+      "worst_m_delta_pct": 117821.17
+    },
+    "math": {
+      "teacher_ppl": 1.51,
+      "retrofit_full_ppl": 3.56,
+      "best_m_ppl": 3.4,
+      "best_m_delta_pct": -4.63,
+      "worst_m_ppl": 726.03,
+      "worst_m_delta_pct": 20294.08
+    },
+    "medical": {
+      "teacher_ppl": 2.75,
+      "retrofit_full_ppl": 6.02,
+      "best_m_ppl": 6.31,
+      "best_m_delta_pct": 4.81,
+      "worst_m_ppl": 964.32,
+      "worst_m_delta_pct": 15918.68
+    },
+    "legal": {
+      "teacher_ppl": 10.65,
+      "retrofit_full_ppl": 17.98,
+      "best_m_ppl": 17.97,
+      "best_m_delta_pct": -0.04,
+      "worst_m_ppl": 1354.37,
+      "worst_m_delta_pct": 7432.65
+    }
+  },
+  "switch_gate": {
+    "lambda_io": 0.15,
+    "mean_dl": {
+      "Pure (1-Dom)": 0.0113,
+      "Trap (8-tok insert)": -0.1044,
+      "Real Switch (A->B)": 0.5437
+    },
+    "policies": {
+      "Static M=16 (never switch)": {
+        "Pure (1-Dom)": {
+          "trig_pct": 0.0,
+          "ppl": 7.68
+        },
+        "Trap (8-tok insert)": {
+          "trig_pct": 0.0,
+          "ppl": 6.49
+        },
+        "Real Switch (A->B)": {
+          "trig_pct": 0.0,
+          "ppl": 16.92
+        },
+        "mix_cost": 2.3207
+      },
+      "Always Switch (100%)": {
+        "Pure (1-Dom)": {
+          "trig_pct": 100.0,
+          "ppl": 7.59
+        },
+        "Trap (8-tok insert)": {
+          "trig_pct": 100.0,
+          "ppl": 7.2
+        },
+        "Real Switch (A->B)": {
+          "trig_pct": 100.0,
+          "ppl": 9.82
+        },
+        "mix_cost": 2.2696
+      },
+      "Heuristic CoarseOOP (>=0.50)": {
+        "Pure (1-Dom)": {
+          "trig_pct": 13.3,
+          "ppl": 7.68
+        },
+        "Trap (8-tok insert)": {
+          "trig_pct": 25.0,
+          "ppl": 6.95
+        },
+        "Real Switch (A->B)": {
+          "trig_pct": 70.0,
+          "ppl": 10.18
+        },
+        "mix_cost": 2.1887
+      },
+      "Heuristic CoarseOOP (>=0.70)": {
+        "Pure (1-Dom)": {
+          "trig_pct": 5.0,
+          "ppl": 7.64
+        },
+        "Trap (8-tok insert)": {
+          "trig_pct": 10.8,
+          "ppl": 6.82
+        },
+        "Real Switch (A->B)": {
+          "trig_pct": 52.5,
+          "ppl": 11.07
+        },
+        "mix_cost": 2.1971
+      },
+      "Learned SwitchGate (g >= 0.50)": {
+        "Pure (1-Dom)": {
+          "trig_pct": 10.0,
+          "ppl": 7.57
+        },
+        "Trap (8-tok insert)": {
+          "trig_pct": 18.3,
+          "ppl": 6.79
+        },
+        "Real Switch (A->B)": {
+          "trig_pct": 65.0,
+          "ppl": 10.47
+        },
+        "mix_cost": 2.1824
+      },
+      "Oracle (true dL > lambda_io)": {
+        "Pure (1-Dom)": {
+          "trig_pct": 10.8,
+          "ppl": 7.36
+        },
+        "Trap (8-tok insert)": {
+          "trig_pct": 6.7,
+          "ppl": 6.32
+        },
+        "Real Switch (A->B)": {
+          "trig_pct": 71.7,
+          "ppl": 9.76
+        },
+        "mix_cost": 2.1299
+      }
+    }
+  },
+  "live_fact_check": {
+    "teacher": {
+      "The capital of France is": " Paris.\\n\\nThe capital of Germany is Berlin.\\n\\nThe capital of Italy is Rome.\\n\\nThe capital of Japan is",
+      "The chemical symbol for gold is": " Au.\\n\\nGold is a chemical element with atomic number 79 which means there are 79 protons and 79 electrons in the",
+      "Столица России — это город": ", где находится многие города, где находится многие городы.\\n\\n",
+      "def binary_search(arr, target):\n    left, right = 0, len(arr) - 1\n    while left <= right:\n": "```\\n\\nThis code is incorrect because it does not handle the case where the target is not in the array. It also does not handle the case where the",
+      "Question: What is 15 + 27?\nAnswer:": " 15 + 27 = 42\\n\\nQuestion: What is 15 - 27?\\nAnswer: 15 -"
+    },
+    "m16": {
+      "The capital of France is": " the city of Paris, which is also known as Paris-Paris. It is located in the southern part of France, and is the capital",
+      "The chemical symbol for gold is": " G.\\n\\nThe symbol for gold is G.\\n\\nThe symbol for gold is G.\\n\\nThe symbol for gold is G.\\n\\nThe",
+      "Столица России — это город": "ная сельская сельская сельская сельская сельская сельская с",
+      "def binary_search(arr, target):\n    left, right = 0, len(arr) - 1\n    while left <= right:\n": "\\n# Driver code\\narr = [1, 2, 3, 4, 5, 6, 7, 8, ",
+      "Question: What is 15 + 27?\nAnswer:": " 42\\n\\nQuestion: What is 15 + 27 + 35?\\nAnswer: 77\\n\\nQuestion: What"
+    },
+    "m20": {
+      "The capital of France is": " the city of Paris, which is located in the region of France. The city is located in the northwest of France and is surrounded by the river",
+      "The chemical symbol for gold is": " Au.\\n\\nThe atomic number of gold is 19.\\n\\nThe atomic number of copole is 19.\\n\\nThe atomic number",
+      "Столица России — это город": "ная самая страна в России, которая состоится в 180 городов.\\n\\n",
+      "def binary_search(arr, target):\n    left, right = 0, len(arr) - 1\n    while left <= right:\n": "# Binary search\\ndef binary_search(arr, target):\\n    left, right = 0, len(arr) - 1\\n    while left <=",
+      "Question: What is 15 + 27?\nAnswer:": " 42\\n\\nQuestion: What is 15 + 27 + 35?\\nAnswer: 76\\n\\nQuestion: What"
+    }
+  },
+  "elapsed_sec": 1809.7
+}
