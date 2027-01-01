@@ -686,6 +686,7 @@ def build_expert_hud(
     total_experts: int,
     use_color: bool = True,
     filter_title: Optional[str] = None,
+    switch_status: Optional[str] = None,
 ) -> tuple[list[str], int]:
     """Builds the top-right box showing selected vertical experts like 'C07 - MEDICAL'."""
     def clr(dom: str, text: str, bold: bool = False) -> str:
@@ -738,6 +739,8 @@ def build_expert_hud(
         used += len(chip_plain) + (2 if len(chips) > 1 else 0)
     summary = "  ".join(chips)
     lines.append("│ " + pad_ansi(summary, inner_w) + " │")
+    if switch_status:
+        lines.append("│ " + pad_ansi(switch_status, inner_w) + " │")
     lines.append(bot_bar)
     return lines, inner_w + 4
 
@@ -761,7 +764,15 @@ def render_split_frame(
         return f"{ANSI_DIM}{s}{ANSI_RESET}" if use_color else s
 
     def accent(s: str) -> str:
-        return f"{ANSI_BOLD}\033[97m{s}{ANSI_RESET}" if use_color else s
+        if not use_color:
+            return s
+        # Highlight inline [FIRED ...] markers in bright yellow while keeping rest bright white
+        hl = re.sub(
+            r"(\[FIRED[^\]]*\])",
+            lambda m: f"{ANSI_RESET}{ANSI_BOLD}\033[93m{m.group(1)}{ANSI_RESET}{ANSI_BOLD}\033[97m",
+            s,
+        )
+        return f"{ANSI_BOLD}\033[97m{hl}{ANSI_RESET}"
 
     gap = 2
     if term_width < hud_width + 44:
@@ -868,11 +879,22 @@ class _HFTokenizerShim:
 
 
 class _GraniteCoarseRouter(nn.Module):
-    """Exact inference copy of CoarseColumnRouter from retrofit_granite_distill.py."""
+    """Exact inference copy of CoarseColumnRouter / PinnedCoarseColumnRouter from retrofit_granite_distill/v2."""
 
-    def __init__(self, d_model: int = 1024, num_experts: int = 32, hidden: int = 512):
+    def __init__(self, d_model: int = 1024, num_experts: int = 32, hidden: int = 512, pinned_cols: Optional[list[int]] = None):
         super().__init__()
         self.num_experts = num_experts
+        pinned_cols = list(pinned_cols or [])
+        self.n_pinned = len(pinned_cols)
+        pinned_mask = torch.zeros(num_experts, dtype=torch.bool)
+        if pinned_cols:
+            pinned_mask[pinned_cols] = True
+        self.register_buffer("pinned_mask", pinned_mask)
+        self.register_buffer("pinned_idx", torch.tensor(pinned_cols, dtype=torch.long))
+        routable_cols = [c for c in range(num_experts) if c not in set(pinned_cols)]
+        self.register_buffer("routable_idx", torch.tensor(routable_cols, dtype=torch.long))
+        self.n_routable = len(routable_cols)
+
         self.proj = nn.Sequential(
             nn.LayerNorm(3 * d_model),
             nn.Dropout(0.1),
@@ -900,19 +922,39 @@ class _GraniteCoarseRouter(nn.Module):
 
     @torch.no_grad()
     def route(self, h: torch.Tensor, prefix_lens: torch.Tensor, top_m: int, allowed_columns: Optional[torch.Tensor] = None):
+        B = h.size(0)
         pooled = self.pool_prefix(h, prefix_lens).float()
         q = F.normalize(self.proj(pooled), dim=-1)
         c = F.normalize(self.centroids.float(), dim=-1)
         scale = self.logit_scale.float().exp().clamp(1.0, 20.0)
         raw_logits = (q @ c.T) * scale
+        raw_probs = torch.sigmoid(raw_logits)
         sel_logits = raw_logits + self.expert_bias.float().unsqueeze(0)
+
+        if self.n_pinned > 0 and allowed_columns is None:
+            # v2 Pinned Super-Columns mode: keep pinned_idx always at 1.0x, route remaining (top_m - n_pinned)
+            k_dyn = max(0, min(top_m - self.n_pinned, self.n_routable))
+            sel_r = sel_logits.masked_fill(self.pinned_mask.unsqueeze(0), -1e9)
+            pin_exp = self.pinned_idx.unsqueeze(0).expand(B, -1)
+            if k_dyn > 0:
+                _, dyn_cols = sel_r.topk(k_dyn, dim=-1)
+                dyn_p = raw_probs.gather(1, dyn_cols)
+                norm_p = dyn_p / dyn_p.mean(dim=-1, keepdim=True).clamp(min=1e-4)
+                alpha = self.scale_strength.float().clamp(0.05, 1.0)
+                dyn_scales = 1.0 + alpha * (norm_p - 1.0)
+                top_cols = torch.cat([pin_exp, dyn_cols], dim=-1)
+                coarse_scales = torch.cat([torch.ones_like(pin_exp, dtype=torch.float32), dyn_scales], dim=-1)
+            else:
+                top_cols = pin_exp[:, :top_m]
+                coarse_scales = torch.ones_like(top_cols, dtype=torch.float32)
+            return top_cols, coarse_scales, raw_probs, raw_logits
+
         if allowed_columns is not None:
             sel_logits = sel_logits.masked_fill(~allowed_columns.unsqueeze(0), -1e9)
             eff_m = min(top_m, int(allowed_columns.sum().item()))
         else:
             eff_m = top_m
         _, top_cols = sel_logits.topk(eff_m, dim=-1)
-        raw_probs = torch.sigmoid(raw_logits)
         sel_p = raw_probs.gather(1, top_cols)
         norm_p = sel_p / sel_p.mean(dim=-1, keepdim=True).clamp(min=1e-4)
         alpha = self.scale_strength.float().clamp(0.05, 1.0)
@@ -920,8 +962,50 @@ class _GraniteCoarseRouter(nn.Module):
         return top_cols, coarse_scales, raw_probs, raw_logits
 
 
+class _GraniteSwitchGateHead(nn.Module):
+    """Exact inference copy of GraniteSwitchGateHead from retrofit_granite_v2.py."""
+
+    def __init__(self, d_model: int, k_dyn: int):
+        super().__init__()
+        self.k_dyn = k_dyn
+        self.ctx_proj = nn.Linear(3 * d_model, 32)
+        in_dim = 32 + 2 * k_dyn + 6
+        self.mlp = nn.Sequential(
+            nn.Linear(in_dim, 64),
+            nn.SiLU(),
+            nn.Linear(64, 1),
+        )
+
+    @torch.no_grad()
+    def forward(self, pooled: torch.Tensor, cur_probs: torch.Tensor, loaded_mask: torch.Tensor, pinned_mask: torch.Tensor):
+        routable = ~pinned_mask.unsqueeze(0)
+        in_m = loaded_mask & routable
+        out_m = (~loaded_mask) & routable
+        K = self.k_dyn
+
+        in_p = cur_probs.masked_fill(~in_m, -1.0)
+        out_p = cur_probs.masked_fill(~out_m, -1.0)
+        top_in = torch.topk(in_p, k=K, dim=-1).values.clamp(min=0.0)
+        top_out = torch.topk(out_p, k=K, dim=-1).values.clamp(min=0.0)
+
+        want_routable = cur_probs.masked_fill(~routable, -1e9)
+        want_top = torch.topk(want_routable, k=K, dim=-1).indices
+        oop_frac = 1.0 - torch.gather(loaded_mask.float(), dim=-1, index=want_top).mean(dim=-1, keepdim=True)
+
+        mean_in = top_in.mean(dim=-1, keepdim=True)
+        max_in = top_in[:, :1]
+        mean_out = top_out.mean(dim=-1, keepdim=True)
+        max_out = top_out[:, :1]
+        gap_mean = mean_out - mean_in
+        gap_max = max_out - max_in
+
+        ctx = F.silu(self.ctx_proj(pooled.float()))
+        feats = torch.cat([ctx, top_in, top_out, oop_frac, mean_in, max_in, mean_out, gap_mean, gap_max], dim=-1)
+        return self.mlp(feats).squeeze(-1)
+
+
 class GraniteDoubleRouterInferenceAdapter(nn.Module):
-    """Wraps a HuggingFace Granite-3.1-1B-A400M + merged DoubleRouter delta to run inside infer.py."""
+    """Wraps a HuggingFace Granite-3.1-1B-A400M + merged DoubleRouter v1/v2 delta to run inside infer.py."""
 
     def __init__(self, hf_model, delta_ckpt: dict, device: torch.device, model_dtype: torch.dtype):
         super().__init__()
@@ -930,6 +1014,7 @@ class GraniteDoubleRouterInferenceAdapter(nn.Module):
         self.model_dtype = model_dtype
         mc = hf_model.config
         self.top_m = int(delta_ckpt["top_m"])
+        self.pinned_cols = list(delta_ckpt.get("pinned_cols", []))
         self.cfg = ScaleConfig(
             vocab_size=mc.vocab_size,
             max_seq_len=min(getattr(mc, "max_position_embeddings", 4096), 4096),
@@ -945,8 +1030,12 @@ class GraniteDoubleRouterInferenceAdapter(nn.Module):
             fine_top_k=mc.num_experts_per_tok,
         )
 
-        # Apply Hungarian permutations + merge LoRA directly into expert weights (0 runtime overhead!)
-        lora_scale = float(delta_ckpt["lora_alpha"]) / float(delta_ckpt["lora_rank"])
+        # Apply Hungarian permutations + merge MoE & Attn LoRA directly into weights (0 runtime overhead!)
+        lora_rank = float(delta_ckpt["lora_rank"])
+        lora_alpha = float(delta_ckpt.get("lora_alpha", 2.0 * lora_rank))
+        lora_scale = lora_alpha / lora_rank
+        attn_loras = delta_ckpt.get("attn_o_loras_l2_23") or []
+        attn_scale = 2.0  # alpha = 2 * rank in retrofit_granite_v2.py
         with torch.no_grad():
             for i, layer in enumerate(hf_model.model.layers[2:]):
                 p = torch.tensor(delta_ckpt["perms"][i], dtype=torch.long)
@@ -960,35 +1049,107 @@ class GraniteDoubleRouterInferenceAdapter(nn.Module):
                 dn_delta = torch.bmm(ld["dn_B"].float(), ld["dn_A"].float()) * lora_scale
                 moe.experts.gate_up_proj.data.add_(gu_delta.to(moe.experts.gate_up_proj.dtype))
                 moe.experts.down_proj.data.add_(dn_delta.to(moe.experts.down_proj.dtype))
+                if i < len(attn_loras):
+                    al = attn_loras[i]
+                    o_delta = (al["B"].float() @ al["A"].float()) * attn_scale
+                    layer.self_attn.o_proj.weight.data.add_(o_delta.to(layer.self_attn.o_proj.weight.dtype))
 
         self.hf_model = self.hf_model.to(device=device, dtype=model_dtype)
         self.hf_model.eval()
 
-        self.coarse_router = _GraniteCoarseRouter(mc.hidden_size, mc.num_local_experts, hidden=512)
-        self.coarse_router.load_state_dict({k: v.float() for k, v in delta_ckpt["coarse_router"].items()})
+        self.coarse_router = _GraniteCoarseRouter(
+            mc.hidden_size, mc.num_local_experts, hidden=512, pinned_cols=self.pinned_cols
+        )
+        cr_sd = {k: (v.float() if v.is_floating_point() else v) for k, v in delta_ckpt["coarse_router"].items()}
+        self.coarse_router.load_state_dict(cr_sd, strict=False)
         self.coarse_router = self.coarse_router.to(device=device).eval()
 
-        self._ctx = {"mode": "idle", "allowed": None, "col_mask": None, "col_scale": None, "coarse_idx": None, "coarse_w": None}
+        # Optional Loss-Aware SwitchGateHead (present in Granite v2 checkpoints!)
+        self.switch_head: Optional[_GraniteSwitchGateHead] = None
+        self.switch_enabled = False
+        self.switch_threshold = 0.50
+        self.switch_window = 16
+        self.switch_check_every = 8
+        self.switch_cooldown = 16
+        if "switch_head" in delta_ckpt and delta_ckpt["switch_head"] is not None:
+            sh_sd = delta_ckpt["switch_head"]
+            in_dim = int(sh_sd["mlp.0.weight"].shape[1])
+            k_dyn = max(1, (in_dim - 38) // 2)
+            self.switch_head = _GraniteSwitchGateHead(mc.hidden_size, k_dyn)
+            self.switch_head.load_state_dict({k: v.float() for k, v in sh_sd.items()})
+            self.switch_head = self.switch_head.to(device=device).eval()
+            self.switch_enabled = True
+
+        self._ctx = {
+            "mode": "idle", "allowed": None, "col_mask": None, "col_scale": None,
+            "coarse_idx": None, "coarse_w": None,
+            "l1_ring": [], "gen_step": 0, "last_swap_step": -999,
+            "swaps": 0, "last_swap_delta": 0, "last_gate_p": 0.0, "just_swapped": False,
+        }
         self._install_hooks()
 
     def _install_hooks(self):
-        # Hook Layer 1 to trigger CoarseRouter during prefill
+        # Hook Layer 1 to trigger CoarseRouter during prefill AND live SwitchGate during decode!
         def l1_hook(_mod, _inp, out):
-            if self._ctx["mode"] != "prefill":
+            mode = self._ctx["mode"]
+            if mode == "idle":
                 return
             h = out[0] if isinstance(out, tuple) else out
             B, T, _ = h.shape
-            lens = torch.full((B,), T, dtype=torch.long, device=h.device)
-            top_cols, coarse_scales, _, _ = self.coarse_router.route(
-                h, lens, top_m=self.top_m, allowed_columns=self._ctx["allowed"]
-            )
             E = self.cfg.num_experts
-            col_mask = torch.zeros((B, E), dtype=torch.bool, device=h.device).scatter_(1, top_cols, True)
-            col_scale = torch.zeros((B, E), dtype=torch.float32, device=h.device).scatter_(1, top_cols, coarse_scales.float())
-            self._ctx["col_mask"] = col_mask
-            self._ctx["col_scale"] = col_scale
-            self._ctx["coarse_idx"] = top_cols
-            self._ctx["coarse_w"] = coarse_scales
+
+            if mode == "prefill":
+                lens = torch.full((B,), T, dtype=torch.long, device=h.device)
+                top_cols, coarse_scales, _, _ = self.coarse_router.route(
+                    h, lens, top_m=self.top_m, allowed_columns=self._ctx["allowed"]
+                )
+                col_mask = torch.zeros((B, E), dtype=torch.bool, device=h.device).scatter_(1, top_cols, True)
+                col_scale = torch.zeros((B, E), dtype=torch.float32, device=h.device).scatter_(1, top_cols, coarse_scales.float())
+                self._ctx["col_mask"] = col_mask
+                self._ctx["col_scale"] = col_scale
+                self._ctx["coarse_idx"] = top_cols
+                self._ctx["coarse_w"] = coarse_scales
+                # Seed Layer-1 sliding window ring buffer with last W prompt tokens
+                tail = h[0, -self.switch_window :, :].detach()
+                self._ctx["l1_ring"] = [tail[i] for i in range(tail.size(0))]
+                self._ctx["gen_step"] = 0
+                self._ctx["last_swap_step"] = -999
+                self._ctx["swaps"] = 0
+                self._ctx["last_swap_delta"] = 0
+                self._ctx["last_gate_p"] = 0.0
+                self._ctx["just_swapped"] = False
+            elif mode == "decode" and self.switch_head is not None and self.switch_enabled and self._ctx["allowed"] is None:
+                # Append newest Layer-1 hidden vector to ring buffer (zero extra layers!)
+                self._ctx["l1_ring"].append(h[0, -1, :].detach())
+                if len(self._ctx["l1_ring"]) > self.switch_window:
+                    self._ctx["l1_ring"].pop(0)
+                self._ctx["gen_step"] += 1
+                self._ctx["just_swapped"] = False
+                g_step = self._ctx["gen_step"]
+                if (g_step % self.switch_check_every == 0) and (len(self._ctx["l1_ring"]) >= 4):
+                    h_win = torch.stack(self._ctx["l1_ring"], dim=0).unsqueeze(0)  # [1, W, D]
+                    lens_w = torch.tensor([h_win.size(1)], dtype=torch.long, device=h.device)
+                    cand_cols, cand_scales, raw_probs, _ = self.coarse_router.route(h_win, lens_w, top_m=self.top_m)
+                    pooled = _GraniteCoarseRouter.pool_prefix(h_win, lens_w)
+                    g_prob = float(torch.sigmoid(
+                        self.switch_head(pooled, raw_probs, self._ctx["col_mask"], self.coarse_router.pinned_mask)
+                    ).item())
+                    self._ctx["last_gate_p"] = g_prob
+                    if g_prob >= self.switch_threshold and (g_step - self._ctx["last_swap_step"] >= self.switch_cooldown):
+                        old_set = set(self._ctx["coarse_idx"][0].tolist())
+                        new_set = set(cand_cols[0].tolist())
+                        n_new = len(new_set - old_set)
+                        if n_new > 0:
+                            col_mask = torch.zeros((1, E), dtype=torch.bool, device=h.device).scatter_(1, cand_cols, True)
+                            col_scale = torch.zeros((1, E), dtype=torch.float32, device=h.device).scatter_(1, cand_cols, cand_scales.float())
+                            self._ctx["col_mask"] = col_mask
+                            self._ctx["col_scale"] = col_scale
+                            self._ctx["coarse_idx"] = cand_cols
+                            self._ctx["coarse_w"] = cand_scales
+                            self._ctx["swaps"] += 1
+                            self._ctx["last_swap_delta"] = n_new
+                            self._ctx["last_swap_step"] = g_step
+                            self._ctx["just_swapped"] = True
 
         self.hf_model.model.layers[1].register_forward_hook(l1_hook)
 
@@ -1054,6 +1215,12 @@ class GraniteDoubleRouterInferenceAdapter(nn.Module):
         out = self.hf_model(input_ids=next_tok, past_key_values=state["kv"], use_cache=True)
         state["kv"] = out.past_key_values
         state["pos"] += 1
+        state["coarse_idx"] = self._ctx["coarse_idx"]
+        state["coarse_w"] = self._ctx["coarse_w"]
+        state["swaps"] = self._ctx["swaps"]
+        state["last_swap_delta"] = self._ctx["last_swap_delta"]
+        state["last_gate_p"] = self._ctx["last_gate_p"]
+        state["just_swapped"] = self._ctx["just_swapped"]
         return out.logits[:, -1, :]
 
     def param_stats(self, loaded_m: Optional[int] = None) -> tuple[int, int, int]:
@@ -1091,7 +1258,7 @@ def load_engine(ckpt_path: Path, tokenizer_path: Optional[str], device_arg: str,
     t0 = time.perf_counter()
     raw = torch.load(ckpt_path, map_location="cpu", weights_only=False)
 
-    if isinstance(raw, dict) and raw.get("granite_retrofit"):
+    if isinstance(raw, dict) and (raw.get("granite_retrofit") or raw.get("granite_retrofit_v2")):
         from transformers import AutoModelForCausalLM, AutoTokenizer
         base_id = raw["base_model_id"]
         hf_tok = AutoTokenizer.from_pretrained(base_id, local_files_only=True)
@@ -1133,6 +1300,11 @@ def load_engine(ckpt_path: Path, tokenizer_path: Optional[str], device_arg: str,
 
     t_cal = time.perf_counter()
     profiles, domain_top_cols = calibrate_expert_domains(model, tokenizer, device, amp_dtype, chat_format=chat_format)
+    if is_granite and getattr(model, "pinned_cols", None):
+        for c in model.pinned_cols:
+            if c in profiles:
+                profiles[c].display_label = "PINNED*"
+                profiles[c].primary_domain = "MIXED"
     cal_s = time.perf_counter() - t_cal
 
     return {
@@ -1226,19 +1398,49 @@ def run_prompt(
     else:
         chosen_cols, chosen_probs = [], []
 
+    def make_switch_status(st: dict) -> Optional[str]:
+        if getattr(model, "switch_head", None) is None:
+            return None
+        if not getattr(model, "switch_enabled", False) or allowed_mask is not None:
+            return f"{ANSI_DIM}SwitchGate: OFF{ANSI_RESET}" if use_color else "SwitchGate: OFF"
+        gp = float(st.get("last_gate_p", 0.0))
+        sw = int(st.get("swaps", 0))
+        if sw > 0:
+            d_c = int(st.get("last_swap_delta", 0))
+            txt = f"SW:FIRED #{sw} (+{d_c}c) g={gp:.2f}"
+            return f"{ANSI_BOLD}\033[93m{txt}{ANSI_RESET}" if use_color else txt
+        txt = f"SW:ON g={gp:.2f} th={model.switch_threshold:.2f} sw=0"
+        return f"{ANSI_DIM}{txt}{ANSI_RESET}" if use_color else txt
+
     hud_lines, hud_w = build_expert_hud(
         chosen_cols, chosen_probs, profiles,
         total_experts=cfg.num_experts,
         use_color=use_color,
         filter_title=filter_title,
+        switch_status=make_switch_status(state),
     )
 
     is_tty = sys.stdout.isatty() and stream and use_color
     term_w = shutil.get_terminal_size((110, 30)).columns
 
     gen_ids: list[int] = []
+    switch_events: list[tuple[int, str]] = []  # (len(gen_ids) at swap, inline marker)
     prev_lines = 0
     t_dec0 = time.perf_counter()
+
+    def format_gen_with_markers() -> str:
+        if not switch_events:
+            return tokenizer.decode(gen_ids)
+        parts: list[str] = []
+        prev = 0
+        for pos_i, tag in switch_events:
+            if pos_i > prev:
+                parts.append(tokenizer.decode(gen_ids[prev:pos_i]))
+            parts.append(tag)
+            prev = pos_i
+        if prev < len(gen_ids):
+            parts.append(tokenizer.decode(gen_ids[prev:]))
+        return "".join(parts)
 
     def redraw(gen_text: str, cursor: str = ""):
         nonlocal prev_lines
@@ -1270,23 +1472,39 @@ def run_prompt(
             break
         gen_ids.append(next_id)
 
-        if is_tty:
-            now = time.perf_counter()
-            if (now - last_draw) >= 0.035 or step_i == max_steps - 1:
-                redraw(tokenizer.decode(gen_ids), cursor="▌")
-                last_draw = now
-
         if step_i + 1 < max_steps:
             nxt = torch.tensor([[next_id]], dtype=torch.long, device=device)
             logits = model.decode_step(nxt, state)
             if logits is None:
                 break
+            if getattr(model, "switch_head", None) is not None and getattr(model, "switch_enabled", False):
+                if state.get("just_swapped"):
+                    sw_n = int(state.get("swaps", 0))
+                    gp_v = float(state.get("last_gate_p", 0.0))
+                    dc_v = int(state.get("last_swap_delta", 0))
+                    switch_events.append((len(gen_ids), f" [FIRED #{sw_n} g={gp_v:.2f} +{dc_v}c] "))
+                if state["coarse_idx"] is not None:
+                    chosen_cols = state["coarse_idx"][0].cpu().tolist()
+                    chosen_probs = state["coarse_w"][0].float().cpu().tolist()
+                hud_lines, hud_w = build_expert_hud(
+                    chosen_cols, chosen_probs, profiles,
+                    total_experts=cfg.num_experts,
+                    use_color=use_color,
+                    filter_title=filter_title,
+                    switch_status=make_switch_status(state),
+                )
+
+        if is_tty:
+            now = time.perf_counter()
+            if state.get("just_swapped") or (now - last_draw) >= 0.035 or step_i == max_steps - 1:
+                redraw(format_gen_with_markers(), cursor="▌")
+                last_draw = now
 
     if device.type == "cuda":
         torch.cuda.synchronize()
     dec_s = max(time.perf_counter() - t_dec0, 1e-6)
     tps = len(gen_ids) / dec_s
-    final_text = tokenizer.decode(gen_ids)
+    final_text = format_gen_with_markers()
 
     if is_tty:
         redraw(final_text, cursor="")
@@ -1295,10 +1513,11 @@ def run_prompt(
         print("\n".join(frame))
 
     total_p, res_p, act_p = model.param_stats(loaded_m=len(chosen_cols) if chosen_cols else None)
+    sw_info = f" | sw={state.get('swaps', 0)}(g={state.get('last_gate_p', 0.0):.2f})" if getattr(model, "switch_head", None) is not None else ""
     stats_line = (
         f"⚡ {tps:5.1f} tok/s | prefill {prefill_ms:4.1f}ms | {len(gen_ids)} tok | "
         f"loaded {res_p/1e6:.1f}M ({len(chosen_cols)}/{cfg.num_experts}) | active {act_p/1e6:.1f}M | "
-        f"{mode_tag} | T={temperature:g} rep={repetition_penalty:g}"
+        f"{mode_tag}{sw_info} | T={temperature:g} rep={repetition_penalty:g}"
     )
     print(f"{ANSI_DIM}{stats_line}{ANSI_RESET}\n" if use_color else f"{stats_line}\n")
 
@@ -1322,7 +1541,9 @@ def print_banner(eng: dict, ckpt_path: Path, use_color: bool):
     cfg: ScaleConfig = eng["cfg"]
     total_p, res_p, act_p = eng["model"].param_stats()
     if eng.get("is_granite"):
-        step_str = f"PURE-KL retrofit {eng['step']} steps" if eng["step"] else "PURE-KL retrofit"
+        n_pin = len(getattr(eng["model"], "pinned_cols", []))
+        tag_r = f"v2 KL+CE ({n_pin} pinned) {eng['step']} steps" if n_pin else f"PURE-KL retrofit {eng['step']} steps"
+        step_str = tag_r if eng["step"] else "retrofit"
         mode_lbl = f"Granite-3.1-1B-A400M DoubleRouter (L2..23 M={cfg.coarse_top_m}/{cfg.num_experts})"
     elif eng.get("is_sft"):
         step_str = f"SFT step {eng['step']}"
@@ -1336,7 +1557,7 @@ def print_banner(eng: dict, ckpt_path: Path, use_color: bool):
     print(f"  Model     : {ckpt_path.name} ({step_str}) | {mode_lbl}")
     print(f"  Device    : {dev_name} ({str(eng['model_dtype']).replace('torch.', '')}) | load {eng['load_s']:.2f}s | calibrate {eng['cal_s']:.2f}s")
     print(f"  Params    : {total_p/1e6:.1f}M total | {res_p/1e6:.1f}M working set (M={cfg.coarse_top_m}/{cfg.num_experts}) | {act_p/1e6:.1f}M active (K={cfg.fine_top_k})")
-    print(f"  Commands  : /experts  /prune <DOM [strict]|off>  /drop <DOM|off>  /raw  /temp <v>  /rep <v>  /max <n>  /greedy  /quit\n")
+    print(f"  Commands  : /experts  /m <N>  /switch <on|off|th>  /prune <DOM [strict]|off>  /drop <DOM|off>  /raw  /temp <v>  /rep <v>  /max <n>  /greedy  /quit\n")
 
 
 DEMO_PROMPTS = [
@@ -1427,6 +1648,33 @@ def main():
             break
         if text == "/experts":
             print_expert_atlas(eng, use_color=use_color)
+            continue
+        if text.startswith("/m "):
+            new_m = max(1, min(eng["cfg"].num_experts, int(text.split()[1])))
+            eng["cfg"].coarse_top_m = new_m
+            if hasattr(eng["model"], "top_m"):
+                eng["model"].top_m = new_m
+            elif getattr(eng["model"], "coarse_router", None) is not None:
+                eng["model"].coarse_router.top_m = new_m
+            print(f"  Adaptive M = {new_m}/{eng['cfg'].num_experts} columns\n")
+            continue
+        if text.startswith("/switch"):
+            if getattr(eng["model"], "switch_head", None) is None:
+                print("  SwitchGate not available in this checkpoint.\n")
+                continue
+            parts = text.split()
+            if len(parts) < 2:
+                print(f"  SwitchGate: {'ON' if eng['model'].switch_enabled else 'OFF'} (threshold={eng['model'].switch_threshold:.2f})\n")
+            elif parts[1].lower() in ("off", "0", "false"):
+                eng["model"].switch_enabled = False
+                print("  SwitchGate: OFF\n")
+            elif parts[1].lower() in ("on", "1", "true"):
+                eng["model"].switch_enabled = True
+                print(f"  SwitchGate: ON (threshold={eng['model'].switch_threshold:.2f})\n")
+            else:
+                eng["model"].switch_enabled = True
+                eng["model"].switch_threshold = float(parts[1])
+                print(f"  SwitchGate: ON (threshold={eng['model'].switch_threshold:.2f})\n")
             continue
         if text.startswith("/temp "):
             temp = float(text.split()[1])

@@ -257,8 +257,13 @@ Zero repo dependencies (`torch`, `tokenizers`, stdlib). Auto-detects Base vs SFT
 # Interactive chat / completion with live Expert HUD
 python3 infer.py results_sft/economy_s_double_router_sft.pt
 
+# Or Granite-3.1 v2 with 6 Pinned Super-Columns, live Adaptive M & inline SwitchGate [FIRED] markers:
+python3 infer.py results_real_moe_v2/granite_3.1_double_router_v2_m16.pt --rep 1.05 --temp 0.3
+
 # Inside the interactive session:
 #   /experts            - inspect all 32 calibrated vertical columns
+#   /m 16 | /m 20 | 24  - adjust Adaptive M live on the fly
+#   /switch on|off|0.5  - toggle/tune mid-generation SwitchGate (shows inline [FIRED #1 ...] markers)
 #   /prune RU           - lock model to Top-8 RU columns (-75% routed weights -> 100M)
 #   /drop RU            - disable RU columns (live anti-pruning test!)
 #   /prune off          - restore all 32 columns
