@@ -1,0 +1,436 @@
+{
+  "preset": "double_router_100m",
+  "params": {
+    "total_M": 100.937217,
+    "core_M": 34.876929,
+    "per_column_M": 4.128768,
+    "working_set_M": 51.392001,
+    "active_M": 43.134465
+  },
+  "steps": 8000,
+  "batch_size": 256,
+  "kl_mode": "CACHED-Top16",
+  "kl_alpha": 0.5,
+  "history": [
+    {
+      "step": 4000,
+      "val_n": 256,
+      "avg_bleu": 13.85,
+      "avg_chrf++": 38.53
+    },
+    {
+      "step": 8000,
+      "val_n": 1012,
+      "avg_bleu": 18.76,
+      "avg_chrf++": 43.83
+    }
+  ],
+  "flores_full": {
+    "en-ru": {
+      "bleu": 11.08,
+      "chrf++": 35.24,
+      "sample_src": "\"We now have 4-month-old mice that are non-diabetic that used to be diabetic,\" he added.",
+      "sample_ref": "\"Теперь у нас есть четырёхмесячные мыши, у которых больше нет диабета\", — добавил он.",
+      "sample_hyp": "\"Мы имеем 4-месячный мышцы, который не диаграммический, который был проликом, добавил\"."
+    },
+    "ru-en": {
+      "bleu": 14.64,
+      "chrf++": 39.41,
+      "sample_src": "\"Теперь у нас есть четырёхмесячные мыши, у которых больше нет диабета\", — добавил он.",
+      "sample_ref": "\"We now have 4-month-old mice that are non-diabetic that used to be diabetic,\" he added.",
+      "sample_hyp": "\"The same is the four-month hand hand hand handles with no more dis\", he added."
+    },
+    "en-de": {
+      "bleu": 15.87,
+      "chrf++": 42.02,
+      "sample_src": "\"We now have 4-month-old mice that are non-diabetic that used to be diabetic,\" he added.",
+      "sample_ref": "„Wir haben jetzt 4 Monate alte Mäuse, die Diabetes hatten und jetzt keinen mehr haben“, fügte er hinzu.",
+      "sample_hyp": "\"Wir haben jetzt 4-monatige Gehäuse, die nicht-diabetisch sind\", die er zuisch ist\", hinzugefügt."
+    },
+    "de-en": {
+      "bleu": 21.03,
+      "chrf++": 45.91,
+      "sample_src": "„Wir haben jetzt 4 Monate alte Mäuse, die Diabetes hatten und jetzt keinen mehr haben“, fügte er hinzu.",
+      "sample_ref": "\"We now have 4-month-old mice that are non-diabetic that used to be diabetic,\" he added.",
+      "sample_hyp": "We have now had four months old girls who had Dia and no longer have to do, he went down."
+    },
+    "en-fr": {
+      "bleu": 25.6,
+      "chrf++": 50.41,
+      "sample_src": "\"We now have 4-month-old mice that are non-diabetic that used to be diabetic,\" he added.",
+      "sample_ref": "« Nous avons à présent des souris de 4 mois qui ne sont pas diabétiques alors qu'elles l'étaient auparavant », a-t-il ajouté.",
+      "sample_hyp": "\"Nous avons maintenant une mice de quatre mois qui n'est pas-diabérique qui était en forme de théâtre\", a-t-il ajouté."
+    },
+    "fr-en": {
+      "bleu": 24.35,
+      "chrf++": 49.99,
+      "sample_src": "« Nous avons à présent des souris de 4 mois qui ne sont pas diabétiques alors qu'elles l'étaient auparavant », a-t-il ajouté.",
+      "sample_ref": "\"We now have 4-month-old mice that are non-diabetic that used to be diabetic,\" he added.",
+      "sample_hyp": "We have now seen four months of mouse that are not diabatic when they were before, he added."
+    }
+  },
+  "avg_bleu": 18.76,
+  "avg_chrf++": 43.83,
+  "alive_columns": 16,
+  "purity": 0.667,
+  "col_matrix": [
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      1.0,
+      0.0,
+      0.0,
+      0.4684,
+      0.0,
+      0.5316,
+      0.0,
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.8745,
+      0.6354,
+      0.0,
+      0.0148,
+      0.0,
+      0.8202,
+      0.4209,
+      0.0771,
+      0.0,
+      0.0,
+      0.0059,
+      0.0721,
+      0.2421,
+      0.0247,
+      0.8123,
+      0.0
+    ],
+    [
+      0.0,
+      0.0,
+      0.6957,
+      0.0,
+      0.6413,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      0.0,
+      1.0,
+      0.0,
+      0.0,
+      0.6482,
+      0.0,
+      0.0148
+    ],
+    [
+      0.7945,
+      0.4625,
+      0.0,
+      0.0,
+      0.0,
+      0.5672,
+      0.997,
+      0.0069,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.9951,
+      0.0178,
+      0.1591,
+      0.0
+    ],
+    [
+      0.0,
+      0.0,
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ],
+    [
+      0.2816,
+      0.8132,
+      0.0,
+      0.0079,
+      0.0,
+      0.2243,
+      0.8142,
+      0.0138,
+      0.0,
+      0.0,
+      0.001,
+      0.0949,
+      0.9852,
+      0.0069,
+      0.7569,
+      0.0
+    ]
+  ],
+  "pruning_per_direction": {
+    "en-ru": {
+      "best_cols": [
+        3,
+        4,
+        11,
+        9
+      ],
+      "worst_cols": [
+        12,
+        13,
+        14,
+        15
+      ],
+      "pruned_params_M": 51.34,
+      "full_bleu": 11.08,
+      "best4_bleu": 10.98,
+      "delta_best4_bleu": -0.1,
+      "drop4_bleu": 0.6,
+      "worst4_bleu": 0.66,
+      "full_chrf++": 35.24,
+      "best4_chrf++": 35.17,
+      "delta_best4_chrf++": -0.07,
+      "drop4_chrf++": 2.27,
+      "worst4_chrf++": 2.04
+    },
+    "ru-en": {
+      "best_cols": [
+        0,
+        5,
+        14,
+        1
+      ],
+      "worst_cols": [
+        4,
+        9,
+        8,
+        15
+      ],
+      "pruned_params_M": 51.34,
+      "full_bleu": 14.64,
+      "best4_bleu": 14.41,
+      "delta_best4_bleu": -0.23,
+      "drop4_bleu": 13.91,
+      "worst4_bleu": 1.29,
+      "full_chrf++": 39.41,
+      "best4_chrf++": 39.42,
+      "delta_best4_chrf++": 0.01,
+      "drop4_chrf++": 39.27,
+      "worst4_chrf++": 15.59
+    },
+    "en-de": {
+      "best_cols": [
+        10,
+        8,
+        2,
+        13
+      ],
+      "worst_cols": [
+        11,
+        9,
+        12,
+        14
+      ],
+      "pruned_params_M": 51.34,
+      "full_bleu": 15.87,
+      "best4_bleu": 15.96,
+      "delta_best4_bleu": 0.09,
+      "drop4_bleu": 0.9,
+      "worst4_bleu": 0.8,
+      "full_chrf++": 42.02,
+      "best4_chrf++": 42.25,
+      "delta_best4_chrf++": 0.23,
+      "drop4_chrf++": 10.97,
+      "worst4_chrf++": 11.8
+    },
+    "de-en": {
+      "best_cols": [
+        6,
+        12,
+        0,
+        5
+      ],
+      "worst_cols": [
+        11,
+        10,
+        9,
+        15
+      ],
+      "pruned_params_M": 51.34,
+      "full_bleu": 21.03,
+      "best4_bleu": 20.57,
+      "delta_best4_bleu": -0.46,
+      "drop4_bleu": 19.03,
+      "worst4_bleu": 9.75,
+      "full_chrf++": 45.91,
+      "best4_chrf++": 45.53,
+      "delta_best4_chrf++": -0.38,
+      "drop4_chrf++": 43.96,
+      "worst4_chrf++": 32.53
+    },
+    "en-fr": {
+      "best_cols": [
+        2,
+        15,
+        9,
+        8
+      ],
+      "worst_cols": [
+        11,
+        12,
+        13,
+        14
+      ],
+      "pruned_params_M": 51.34,
+      "full_bleu": 25.6,
+      "best4_bleu": 25.56,
+      "delta_best4_bleu": -0.04,
+      "drop4_bleu": 1.24,
+      "worst4_bleu": 1.27,
+      "full_chrf++": 50.41,
+      "best4_chrf++": 50.34,
+      "delta_best4_chrf++": -0.07,
+      "drop4_chrf++": 17.34,
+      "worst4_chrf++": 18.73
+    },
+    "fr-en": {
+      "best_cols": [
+        12,
+        6,
+        1,
+        14
+      ],
+      "worst_cols": [
+        4,
+        9,
+        8,
+        15
+      ],
+      "pruned_params_M": 51.34,
+      "full_bleu": 24.35,
+      "best4_bleu": 24.39,
+      "delta_best4_bleu": 0.04,
+      "drop4_bleu": 19.95,
+      "worst4_bleu": 2.47,
+      "full_chrf++": 49.99,
+      "best4_chrf++": 49.86,
+      "delta_best4_chrf++": -0.13,
+      "drop4_chrf++": 46.29,
+      "worst4_chrf++": 19.01
+    }
+  },
+  "pruning_per_pair": {
+    "EN-RU": {
+      "kept_cols": [
+        3,
+        4,
+        11,
+        9,
+        0,
+        5,
+        14,
+        1
+      ],
+      "n_kept": 8,
+      "pruned_params_M": 67.87,
+      "directions": {
+        "en-ru": {
+          "full_bleu": 11.08,
+          "pruned_bleu": 10.97,
+          "delta_bleu": -0.11,
+          "full_chrf++": 35.24,
+          "pruned_chrf++": 35.17,
+          "delta_chrf++": -0.07
+        },
+        "ru-en": {
+          "full_bleu": 14.64,
+          "pruned_bleu": 14.43,
+          "delta_bleu": -0.21,
+          "full_chrf++": 39.41,
+          "pruned_chrf++": 39.51,
+          "delta_chrf++": 0.1
+        }
+      }
+    },
+    "EN-DE": {
+      "kept_cols": [
+        10,
+        8,
+        2,
+        13,
+        6,
+        12,
+        0,
+        5
+      ],
+      "n_kept": 8,
+      "pruned_params_M": 67.87,
+      "directions": {
+        "en-de": {
+          "full_bleu": 15.87,
+          "pruned_bleu": 15.94,
+          "delta_bleu": 0.07,
+          "full_chrf++": 42.02,
+          "pruned_chrf++": 42.25,
+          "delta_chrf++": 0.23
+        },
+        "de-en": {
+          "full_bleu": 21.03,
+          "pruned_bleu": 20.64,
+          "delta_bleu": -0.39,
+          "full_chrf++": 45.91,
+          "pruned_chrf++": 45.59,
+          "delta_chrf++": -0.32
+        }
+      }
+    },
+    "EN-FR": {
+      "kept_cols": [
+        2,
+        15,
+        9,
+        8,
+        12,
+        6,
+        1,
+        14
+      ],
+      "n_kept": 8,
+      "pruned_params_M": 67.87,
+      "directions": {
+        "en-fr": {
+          "full_bleu": 25.6,
+          "pruned_bleu": 25.6,
+          "delta_bleu": 0.0,
+          "full_chrf++": 50.41,
+          "pruned_chrf++": 50.41,
+          "delta_chrf++": 0.0
+        },
+        "fr-en": {
+          "full_bleu": 24.35,
+          "pruned_bleu": 24.41,
+          "delta_bleu": 0.06,
+          "full_chrf++": 49.99,
+          "pruned_chrf++": 49.88,
+          "delta_chrf++": -0.11
+        }
+      }
+    }
+  }
+}

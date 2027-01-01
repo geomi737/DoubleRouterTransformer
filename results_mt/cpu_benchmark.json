@@ -7,11 +7,11 @@
     "active_params_M": 41.76,
     "ram_int8_MB": 39.8,
     "ram_int4_MB": 19.9,
-    "enc_ms": 13.03,
-    "dec_ms": 370.32,
-    "total_ms": 383.08,
-    "decode_tok_s": 86.4,
-    "e2e_tok_s": 83.5
+    "enc_ms": 9.97,
+    "dec_ms": 297.2,
+    "total_ms": 308.27,
+    "decode_tok_s": 107.7,
+    "e2e_tok_s": 103.8
   },
   {
     "name": "Dense-IsoRAM (50.6M)",
@@ -21,11 +21,11 @@
     "active_params_M": 50.02,
     "ram_int8_MB": 47.7,
     "ram_int4_MB": 23.8,
-    "enc_ms": 16.32,
-    "dec_ms": 405.7,
-    "total_ms": 422.02,
-    "decode_tok_s": 78.9,
-    "e2e_tok_s": 75.8
+    "enc_ms": 11.7,
+    "dec_ms": 329.45,
+    "total_ms": 342.43,
+    "decode_tok_s": 97.1,
+    "e2e_tok_s": 93.4
   },
   {
     "name": "DoubleRouter-MT Pruned (-75%, 50.6M / 42.4M act)",
@@ -35,11 +35,11 @@
     "active_params_M": 43.09,
     "ram_int8_MB": 49.0,
     "ram_int4_MB": 24.5,
-    "enc_ms": 19.24,
-    "dec_ms": 432.2,
-    "total_ms": 450.5,
-    "decode_tok_s": 74.0,
-    "e2e_tok_s": 71.0
+    "enc_ms": 14.64,
+    "dec_ms": 329.68,
+    "total_ms": 344.26,
+    "decode_tok_s": 97.1,
+    "e2e_tok_s": 93.0
   },
   {
     "name": "DoubleRouter-MT Full (100.2M / 42.4M act)",
@@ -49,11 +49,11 @@
     "active_params_M": 43.13,
     "ram_int8_MB": 96.3,
     "ram_int4_MB": 48.1,
-    "enc_ms": 17.31,
-    "dec_ms": 388.58,
-    "total_ms": 405.61,
-    "decode_tok_s": 82.4,
-    "e2e_tok_s": 78.9
+    "enc_ms": 14.06,
+    "dec_ms": 311.36,
+    "total_ms": 325.33,
+    "decode_tok_s": 102.8,
+    "e2e_tok_s": 98.4
   },
   {
     "name": "Dense-Small (Iso-Active 42.4M)",
@@ -63,11 +63,11 @@
     "active_params_M": 41.76,
     "ram_int8_MB": 39.8,
     "ram_int4_MB": 19.9,
-    "enc_ms": 9.84,
-    "dec_ms": 129.31,
-    "total_ms": 135.9,
-    "decode_tok_s": 247.5,
-    "e2e_tok_s": 235.5
+    "enc_ms": 6.45,
+    "dec_ms": 92.35,
+    "total_ms": 98.94,
+    "decode_tok_s": 346.5,
+    "e2e_tok_s": 323.4
   },
   {
     "name": "Dense-IsoRAM (50.6M)",
@@ -77,11 +77,11 @@
     "active_params_M": 50.02,
     "ram_int8_MB": 47.7,
     "ram_int4_MB": 23.8,
-    "enc_ms": 9.84,
-    "dec_ms": 150.27,
-    "total_ms": 161.33,
-    "decode_tok_s": 213.0,
-    "e2e_tok_s": 198.4
+    "enc_ms": 6.94,
+    "dec_ms": 93.73,
+    "total_ms": 100.82,
+    "decode_tok_s": 341.4,
+    "e2e_tok_s": 317.4
   },
   {
     "name": "DoubleRouter-MT Pruned (-75%, 50.6M / 42.4M act)",
@@ -91,11 +91,11 @@
     "active_params_M": 43.09,
     "ram_int8_MB": 49.0,
     "ram_int4_MB": 24.5,
-    "enc_ms": 13.8,
-    "dec_ms": 171.18,
-    "total_ms": 184.58,
-    "decode_tok_s": 186.9,
-    "e2e_tok_s": 173.4
+    "enc_ms": 10.29,
+    "dec_ms": 119.78,
+    "total_ms": 129.93,
+    "decode_tok_s": 267.1,
+    "e2e_tok_s": 246.3
   },
   {
     "name": "DoubleRouter-MT Full (100.2M / 42.4M act)",
@@ -105,10 +105,10 @@
     "active_params_M": 43.13,
     "ram_int8_MB": 96.3,
     "ram_int4_MB": 48.1,
-    "enc_ms": 14.08,
-    "dec_ms": 160.8,
-    "total_ms": 173.66,
-    "decode_tok_s": 199.0,
-    "e2e_tok_s": 184.3
+    "enc_ms": 10.61,
+    "dec_ms": 119.1,
+    "total_ms": 129.96,
+    "decode_tok_s": 268.7,
+    "e2e_tok_s": 246.2
   }
 ]

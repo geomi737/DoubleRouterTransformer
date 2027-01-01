@@ -1,0 +1,73 @@
+{
+  "preset": "dense_small_42m",
+  "params": {
+    "total_M": 41.758208,
+    "working_set_M": 41.758208,
+    "active_M": 41.758208,
+    "per_column_M": 0.0
+  },
+  "steps": 8000,
+  "batch_size": 256,
+  "kl_mode": "CACHED-Top16",
+  "kl_alpha": 0.5,
+  "history": [
+    {
+      "step": 4000,
+      "val_n": 256,
+      "avg_bleu": 14.72,
+      "avg_chrf++": 39.77
+    },
+    {
+      "step": 8000,
+      "val_n": 1012,
+      "avg_bleu": 18.9,
+      "avg_chrf++": 44.08
+    }
+  ],
+  "flores_full": {
+    "en-ru": {
+      "bleu": 10.69,
+      "chrf++": 34.78,
+      "sample_src": "\"We now have 4-month-old mice that are non-diabetic that used to be diabetic,\" he added.",
+      "sample_ref": "\"Теперь у нас есть четырёхмесячные мыши, у которых больше нет диабета\", — добавил он.",
+      "sample_hyp": "\"Мы уже имеем 4-месячный мик, который не-дико, который использовался для того, чтобы быть \"исканным\"."
+    },
+    "ru-en": {
+      "bleu": 15.57,
+      "chrf++": 40.62,
+      "sample_src": "\"Теперь у нас есть четырёхмесячные мыши, у которых больше нет диабета\", — добавил он.",
+      "sample_ref": "\"We now have 4-month-old mice that are non-diabetic that used to be diabetic,\" he added.",
+      "sample_hyp": "\"Theper has four-month mice, which no dining is\" he added."
+    },
+    "en-de": {
+      "bleu": 15.03,
+      "chrf++": 41.59,
+      "sample_src": "\"We now have 4-month-old mice that are non-diabetic that used to be diabetic,\" he added.",
+      "sample_ref": "„Wir haben jetzt 4 Monate alte Mäuse, die Diabetes hatten und jetzt keinen mehr haben“, fügte er hinzu.",
+      "sample_hyp": "\"Wir haben jetzt 4-monatige Mischung, die nicht-diabisch sind\", die er dazu geworfen wurde\", hinzugefügt."
+    },
+    "de-en": {
+      "bleu": 21.63,
+      "chrf++": 46.75,
+      "sample_src": "„Wir haben jetzt 4 Monate alte Mäuse, die Diabetes hatten und jetzt keinen mehr haben“, fügte er hinzu.",
+      "sample_ref": "\"We now have 4-month-old mice that are non-diabetic that used to be diabetic,\" he added.",
+      "sample_hyp": "\"We have now had four months old mausoleum, and now no more have\", he added."
+    },
+    "en-fr": {
+      "bleu": 25.25,
+      "chrf++": 50.15,
+      "sample_src": "\"We now have 4-month-old mice that are non-diabetic that used to be diabetic,\" he added.",
+      "sample_ref": "« Nous avons à présent des souris de 4 mois qui ne sont pas diabétiques alors qu'elles l'étaient auparavant », a-t-il ajouté.",
+      "sample_hyp": "\"Nous avons maintenant une mice de 4 mois qui ne sont pas diabétiques qui étaient utilisées pour êtreic\", ajoute-t-il."
+    },
+    "fr-en": {
+      "bleu": 25.24,
+      "chrf++": 50.6,
+      "sample_src": "« Nous avons à présent des souris de 4 mois qui ne sont pas diabétiques alors qu'elles l'étaient auparavant », a-t-il ajouté.",
+      "sample_ref": "\"We now have 4-month-old mice that are non-diabetic that used to be diabetic,\" he added.",
+      "sample_hyp": "We now have four months of mouse that are not diabtic, but they were previously, he added."
+    }
+  },
+  "avg_bleu": 18.9,
+  "avg_chrf++": 44.08
+}
