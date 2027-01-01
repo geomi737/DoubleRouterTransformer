@@ -1,0 +1,127 @@
+{
+  "pure_ppl_1600": 90.15,
+  "alive_cols": 16,
+  "purity": 0.628,
+  "avg_best4_prune_delta_pct": -0.39,
+  "avg_worst4_anti_delta_pct": 21.98,
+  "mean_loss_gain_by_regime": {
+    "Pure (1-Dom)": 0.002,
+    "Trap (8-tok insert)": -0.0176,
+    "Real Switch (A->B)": 0.1607
+  },
+  "policies": {
+    "Static M=4 (never switch)": {
+      "Pure (1-Dom)": {
+        "trig_pct": 0.0,
+        "ppl": 93.63,
+        "cost": 4.5393
+      },
+      "Trap (8-tok insert)": {
+        "trig_pct": 0.0,
+        "ppl": 90.02,
+        "cost": 4.5
+      },
+      "Real Switch (A->B)": {
+        "trig_pct": 0.0,
+        "ppl": 112.91,
+        "cost": 4.7266
+      },
+      "mix_cost": 4.597
+    },
+    "Always Switch (100%)": {
+      "Pure (1-Dom)": {
+        "trig_pct": 100.0,
+        "ppl": 93.44,
+        "cost": 4.6573
+      },
+      "Trap (8-tok insert)": {
+        "trig_pct": 100.0,
+        "ppl": 91.62,
+        "cost": 4.6376
+      },
+      "Real Switch (A->B)": {
+        "trig_pct": 100.0,
+        "ppl": 96.15,
+        "cost": 4.6859
+      },
+      "mix_cost": 4.6634
+    },
+    "Heuristic CoarseOOP (>=0.50)": {
+      "Pure (1-Dom)": {
+        "trig_pct": 56.7,
+        "ppl": 93.4,
+        "cost": 4.6049
+      },
+      "Trap (8-tok insert)": {
+        "trig_pct": 78.6,
+        "ppl": 91.49,
+        "cost": 4.6106
+      },
+      "Real Switch (A->B)": {
+        "trig_pct": 97.5,
+        "ppl": 96.22,
+        "cost": 4.6836
+      },
+      "mix_cost": 4.6336
+    },
+    "Heuristic CoarseOOP (>=0.75)": {
+      "Pure (1-Dom)": {
+        "trig_pct": 15.0,
+        "ppl": 93.45,
+        "cost": 4.5554
+      },
+      "Trap (8-tok insert)": {
+        "trig_pct": 32.8,
+        "ppl": 91.01,
+        "cost": 4.5503
+      },
+      "Real Switch (A->B)": {
+        "trig_pct": 86.9,
+        "ppl": 97.0,
+        "cost": 4.6791
+      },
+      "mix_cost": 4.5977
+    },
+    "Learned SwitchGate (g >= 0.50)": {
+      "Pure (1-Dom)": {
+        "trig_pct": 0.8,
+        "ppl": 93.49,
+        "cost": 4.5388
+      },
+      "Trap (8-tok insert)": {
+        "trig_pct": 1.1,
+        "ppl": 90.05,
+        "cost": 4.5017
+      },
+      "Real Switch (A->B)": {
+        "trig_pct": 38.6,
+        "ppl": 101.41,
+        "cost": 4.6655
+      },
+      "mix_cost": 4.5757
+    },
+    "Oracle (true dL > lambda_io)": {
+      "Pure (1-Dom)": {
+        "trig_pct": 1.4,
+        "ppl": 93.22,
+        "cost": 4.5366
+      },
+      "Trap (8-tok insert)": {
+        "trig_pct": 1.1,
+        "ppl": 89.57,
+        "cost": 4.4964
+      },
+      "Real Switch (A->B)": {
+        "trig_pct": 49.7,
+        "ppl": 98.17,
+        "cost": 4.6463
+      },
+      "mix_cost": 4.567
+    }
+  },
+  "elapsed_s": 149.6,
+  "total_params_m": 20.46,
+  "active_params_m": 8.07,
+  "switch_head_params_k": 27.7,
+  "lambda_io": 0.12
+}

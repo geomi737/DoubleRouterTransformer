@@ -284,6 +284,7 @@ Every experiment in this repository has a ready-to-run Colab/Jupyter notebook:
 - `colab/train_colab.py` & `colab/sft_colab.py` — 270M/2.5B pretraining & 6-domain SFT trainers (`results_2.5b/`, `results_sft/`).
 - `mt/` — Multilingual `DoubleRouter-MT` Encoder-Decoder (`model_mt.py`), lossless NLLB vocab pruner (`vocab_prune_nllb.py`), SeqKD + offline Top-16 KL distiller (`train_mt_distill.py`), real CPU FP32/INT8 benchmark (`eval_mt_cpu.py`), and interactive local translator (`translate_demo.py`) (`results_mt/`).
 - `notebooks/` — End-to-end Jupyter/Colab reproduction recipes.
+- `FUTURE_IDEAS.md` & `beta/` — Beta roadmap and local RTX 4060 experiments on Adaptive $M$ (`VRAM+RAM` hybrid GPU+CPU execution), mid-generation Shift Detection, and the 20M jointly trained Loss-Aware `SwitchGateHead` PoC.
 
 ---
 
