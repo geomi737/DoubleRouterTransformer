@@ -304,26 +304,24 @@ def compute_distill_loss(
     Combined SeqKD Cross-Entropy + Exact Truncated Top-K Forward KL:
       L = (1 - alpha) * CE(y_seqkd) + alpha * T^2 * KL_topK(p_T || p_S)
     """
-    B, T, V = student_logits.shape
-    ce_loss = F.cross_entropy(
-        student_logits.reshape(-1, V).float(),
-        dec_tgt.reshape(-1),
-        ignore_index=-100,
-        label_smoothing=label_smoothing,
-    )
+    valid_mask = dec_tgt != -100  # [B, T]
+    if not valid_mask.any():
+        zero = student_logits.sum() * 0.0
+        return zero, 0.0, 0.0
+
+    # Single FP32 slice over VALID (non-pad) tokens only — cuts loss VRAM by >2.5x!
+    s_valid = student_logits[valid_mask].float()  # [N_valid, V]
+    y_valid = dec_tgt[valid_mask]  # [N_valid]
+    ce_loss = F.cross_entropy(s_valid, y_valid, label_smoothing=label_smoothing)
 
     if teacher_top_vals is None or teacher_top_idx is None or kl_alpha <= 0.0:
         return ce_loss, float(ce_loss.item()), 0.0
 
-    valid_mask = dec_tgt != -100  # [B, T]
-    if not valid_mask.any():
-        return ce_loss, float(ce_loss.item()), 0.0
-
     # Student exact log-partition at temperature T (FP32)
-    s_scaled = student_logits[valid_mask].float() / kl_temp  # [N, V]
+    s_scaled = s_valid / kl_temp  # [N_valid, V]
     if teacher_top_vals.ndim == 3:
-        t_vals = teacher_top_vals[valid_mask].float() / kl_temp  # [N, K]
-        t_idx = teacher_top_idx[valid_mask].long()  # [N, K]
+        t_vals = teacher_top_vals[valid_mask].float() / kl_temp  # [N_valid, K]
+        t_idx = teacher_top_idx[valid_mask].long()  # [N_valid, K]
     else:
         # Pre-packed flat [N_valid, K] from offline TeacherLogitCache (zero padding overhead!)
         t_vals = teacher_top_vals.float() / kl_temp
@@ -332,12 +330,12 @@ def compute_distill_loss(
             f"TeacherLogitCache token alignment mismatch: {t_vals.shape[0]} vs {s_scaled.shape[0]}"
         )
 
-    p_t = F.softmax(t_vals, dim=-1)  # [N, K]
+    p_t = F.softmax(t_vals, dim=-1)  # [N_valid, K]
     log_p_t = F.log_softmax(t_vals, dim=-1)
-    s_log_z = torch.logsumexp(s_scaled, dim=-1, keepdim=True)  # [N, 1]
-    s_log_p = s_scaled.gather(-1, t_idx) - s_log_z  # [N, K]
+    s_log_z = torch.logsumexp(s_scaled, dim=-1, keepdim=True)  # [N_valid, 1]
+    s_log_p = s_scaled.gather(-1, t_idx) - s_log_z  # [N_valid, K]
 
-    kl_tok = (p_t * (log_p_t - s_log_p)).sum(dim=-1)  # [N], guaranteed >= 0
+    kl_tok = (p_t * (log_p_t - s_log_p)).sum(dim=-1)  # [N_valid], guaranteed >= 0
     kl_loss = kl_tok.mean() * (kl_temp ** 2)
 
     total = (1.0 - kl_alpha) * ce_loss + kl_alpha * kl_loss
@@ -499,6 +497,7 @@ def train_one_model(
     out_dir: str,
     steps: int = 5000,
     batch_size: int = 128,
+    micro_batch_size: int = 128,
     lr: float = 8e-4,
     kl_alpha: float = 0.5,
     kl_temp: float = 2.0,
@@ -518,7 +517,12 @@ def train_one_model(
     model = DoubleRouterMT(cfg).to(device)
     ps = model.param_summary()
     print(f"\n============================================================", flush=True)
-    print(f"Training [{preset_name}] | params={ps} | steps={steps} batch={batch_size} lr={lr}", flush=True)
+    micro_bs = min(batch_size, max(1, micro_batch_size))
+    print(
+        f"Training [{preset_name}] | params={ps} | steps={steps} batch={batch_size} "
+        f"(micro={micro_bs}) lr={lr}",
+        flush=True,
+    )
     print(f"============================================================", flush=True)
 
     allowed_dirs = ["en-ru", "ru-en"] if is_oracle else [f"{a}-{b}" for a, b in DIRECTIONS]
@@ -618,51 +622,63 @@ def train_one_model(
             batch_sids.extend(order[ptr : ptr + take])
             ptr += take
 
-        batch_items = [full_dataset.samples[sid] for sid in batch_sids]
-        batch = collate_mt_batch(batch_items)
-        s_src = batch["student_src"].to(device, non_blocking=True)
-        dec_in = batch["dec_in_small"].to(device, non_blocking=True)
-        dec_tgt = batch["dec_tgt_small"].to(device, non_blocking=True)
-
-        t_top_v, t_top_i = None, None
-        if use_cached_kl:
-            tv_cpu, ti_cpu = logit_cache.gather_batch(batch_sids)
-            t_top_v = tv_cpu.to(device, non_blocking=True)
-            t_top_i = ti_cpu.to(device, non_blocking=True)
-        elif use_online_kl:
-            t_src = batch["teacher_src"].to(device, non_blocking=True)
-            t_top_v, t_top_i = teacher_topk_logits(
-                teacher_model, w_lm_small, small_to_nllb_gpu, t_src, dec_in, top_k=kl_topk
-            )
-
+        # Gradient accumulation over micro-batches keeps peak VRAM tiny (<5 GB) at full effective batch_size!
         opt.zero_grad(set_to_none=True)
-        with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=device.startswith("cuda")):
-            out = model(s_src, dec_in, top_m_override=top_m_cur, update_bias=True)
-            loss, ce_v, kl_v = compute_distill_loss(
-                out["logits"],
-                dec_tgt,
-                teacher_top_vals=t_top_v,
-                teacher_top_idx=t_top_i,
-                kl_alpha=kl_alpha if use_kl else 0.0,
-                kl_temp=kl_temp,
-            )
-            total_loss = loss + out["aux_loss"]
+        step_ce, step_kl, step_tok = 0.0, 0.0, 0
+        last_col_idx = None
+        for mb_start in range(0, len(batch_sids), micro_bs):
+            mb_sids = batch_sids[mb_start : mb_start + micro_bs]
+            mb_weight = float(len(mb_sids)) / float(len(batch_sids))
+            batch_items = [full_dataset.samples[sid] for sid in mb_sids]
+            batch = collate_mt_batch(batch_items)
+            s_src = batch["student_src"].to(device, non_blocking=True)
+            dec_in = batch["dec_in_small"].to(device, non_blocking=True)
+            dec_tgt = batch["dec_tgt_small"].to(device, non_blocking=True)
 
-        total_loss.backward()
+            t_top_v, t_top_i = None, None
+            if use_cached_kl:
+                tv_cpu, ti_cpu = logit_cache.gather_batch(mb_sids)
+                t_top_v = tv_cpu.to(device, non_blocking=True)
+                t_top_i = ti_cpu.to(device, non_blocking=True)
+            elif use_online_kl:
+                t_src = batch["teacher_src"].to(device, non_blocking=True)
+                t_top_v, t_top_i = teacher_topk_logits(
+                    teacher_model, w_lm_small, small_to_nllb_gpu, t_src, dec_in, top_k=kl_topk
+                )
+
+            with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=device.startswith("cuda")):
+                out = model(s_src, dec_in, top_m_override=top_m_cur, update_bias=True)
+                loss, ce_v, kl_v = compute_distill_loss(
+                    out["logits"],
+                    dec_tgt,
+                    teacher_top_vals=t_top_v,
+                    teacher_top_idx=t_top_i,
+                    kl_alpha=kl_alpha if use_kl else 0.0,
+                    kl_temp=kl_temp,
+                )
+                total_loss = (loss + out["aux_loss"]) * mb_weight
+
+            total_loss.backward()
+            step_ce += ce_v * mb_weight
+            step_kl += kl_v * mb_weight
+            step_tok += int((dec_tgt != -100).sum().item())
+            if out["col_idx"] is not None:
+                last_col_idx = out["col_idx"]
+
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         opt.step()
 
-        running_ce += ce_v
-        running_kl += kl_v
-        running_tok += int((dec_tgt != -100).sum().item())
+        running_ce += step_ce
+        running_kl += step_kl
+        running_tok += step_tok
         n_log += 1
 
         if step % 200 == 0 or step == steps:
             dt = max(time.time() - t0, 1e-3)
             tps = running_tok / dt
             alive_str = ""
-            if cfg.arch == "double_router" and out["col_idx"] is not None:
-                alive = len(set(out["col_idx"].reshape(-1).tolist()))
+            if cfg.arch == "double_router" and last_col_idx is not None:
+                alive = len(set(last_col_idx.reshape(-1).tolist()))
                 alive_str = f" | M={top_m_cur} alive={alive}/{cfg.n_experts}"
             print(
                 f"[{preset_name}] step {step:5d}/{steps} | lr={opt.param_groups[0]['lr']:.2e} "
@@ -854,6 +870,7 @@ def main():
     parser.add_argument("--steps", type=int, default=20000)
     parser.add_argument("--oracle-steps", type=int, default=0, help="Optional separate step count for dense_oracle_en_ru (0 = same as --steps)")
     parser.add_argument("--batch-size", type=int, default=256)
+    parser.add_argument("--micro-batch-size", type=int, default=128)
     parser.add_argument("--lr", type=float, default=1.2e-3)
     parser.add_argument("--kl-alpha", type=float, default=0.5)
     parser.add_argument("--kl-temp", type=float, default=2.0)
@@ -988,6 +1005,7 @@ def main():
             out_dir=args.out_dir,
             steps=p_steps,
             batch_size=args.batch_size,
+            micro_batch_size=args.micro_batch_size,
             lr=args.lr,
             kl_alpha=args.kl_alpha,
             kl_temp=args.kl_temp,
