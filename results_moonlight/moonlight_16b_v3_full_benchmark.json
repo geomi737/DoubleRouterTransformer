@@ -1,0 +1,78 @@
+{
+  "quality": {
+    "teacher_ppl": 3.818,
+    "v3_m48_ppl": 3.811,
+    "v3_m48_gap_pct": -0.18,
+    "v3_m32_ppl": 4.171,
+    "v3_m32_gap_pct": 9.25,
+    "v3_m24_ppl": 4.868,
+    "switch_static_ppl": 8.19,
+    "switch_gate_ppl": 5.74,
+    "switch_avg_delta_per_layer": 8.42
+  },
+  "compute": {
+    "eager_q4_tok_s": 2.92,
+    "bare_triton_tok_s": 25.21,
+    "bare_triton_ms_tok": 39.67,
+    "v3_full_m32_tok_s": 21.07,
+    "v3_full_m32_ms_tok": 47.45,
+    "v3_overhead_pct": 19.62,
+    "v3_vram_gb": 5.31
+  },
+  "ram_offload": {
+    "lru_50_tok_s": 17.04,
+    "lru_75_tok_s": 22.94,
+    "v3_vs_lru50_x": 1.24,
+    "v3_vs_lru75_x": 0.92,
+    "prefill_28_ms": 665.6,
+    "switch_partial_ms": 190.1
+  },
+  "ssd_offload": {
+    "seq_mbs": 540.4,
+    "rand_ms_per_expert": 17.034,
+    "lru_50_tok_s": 3.1,
+    "lru_75_tok_s": 11.09,
+    "v3_vs_lru50_x": 6.79,
+    "v3_vs_lru75_x": 1.9,
+    "v3_prefill_28_ms": 6435.6,
+    "v3_switch_partial_ms": 1838.7
+  },
+  "e2e_by_length": {
+    "64": {
+      "v3_m32_ram_tok_s": 17.29,
+      "v3_m32_ram_1sw_tok_s": 16.44,
+      "v3_m32_ssd_tok_s": 6.76,
+      "v3_m32_ssd_1sw_tok_s": 5.66,
+      "lru50_ram_tok_s": 17.04,
+      "lru50_ssd_tok_s": 3.1,
+      "lru75_ssd_tok_s": 11.09
+    },
+    "128": {
+      "v3_m32_ram_tok_s": 18.99,
+      "v3_m32_ram_1sw_tok_s": 18.47,
+      "v3_m32_ssd_tok_s": 10.23,
+      "v3_m32_ssd_1sw_tok_s": 8.92,
+      "lru50_ram_tok_s": 17.04,
+      "lru50_ssd_tok_s": 3.1,
+      "lru75_ssd_tok_s": 11.09
+    },
+    "256": {
+      "v3_m32_ram_tok_s": 19.98,
+      "v3_m32_ram_1sw_tok_s": 19.69,
+      "v3_m32_ssd_tok_s": 13.78,
+      "v3_m32_ssd_1sw_tok_s": 12.54,
+      "lru50_ram_tok_s": 17.04,
+      "lru50_ssd_tok_s": 3.1,
+      "lru75_ssd_tok_s": 11.09
+    },
+    "512": {
+      "v3_m32_ram_tok_s": 20.51,
+      "v3_m32_ram_1sw_tok_s": 20.36,
+      "v3_m32_ssd_tok_s": 16.66,
+      "v3_m32_ssd_1sw_tok_s": 15.72,
+      "lru50_ram_tok_s": 17.04,
+      "lru50_ssd_tok_s": 3.1,
+      "lru75_ssd_tok_s": 11.09
+    }
+  }
+}

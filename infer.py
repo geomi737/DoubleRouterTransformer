@@ -1695,6 +1695,47 @@ class _LayerLocalHybridHead(nn.Module):
         return self.head(z) + self.alpha_log * torch.log(p_norm + 1e-4) + self.beta_lin * p_norm + self.prior_bias
 
 
+class _PerLayerSwitchGateHead(nn.Module):
+    """Inference copy of PerLayerSwitchGateHead from train_moonlight_v3_switchgate.py."""
+
+    def __init__(self, d_model: int = 2048, n_layers: int = 24, k_dyn: int = 28):
+        super().__init__()
+        self.n_layers = n_layers
+        self.k_dyn = k_dyn
+        self.ctx_proj = nn.Linear(3 * d_model, 32)
+        in_dim = 32 + 2 * n_layers + 6
+        self.mlp = nn.Sequential(nn.Linear(in_dim, 64), nn.SiLU(), nn.Linear(64, 1))
+
+    @torch.no_grad()
+    def forward(
+        self,
+        pooled_l1: torch.Tensor,
+        cur_probs_24: torch.Tensor,
+        loaded_masks_24: torch.Tensor,
+        pinned_mask_24: torch.Tensor,
+    ) -> torch.Tensor:
+        routable = ~pinned_mask_24.unsqueeze(0)
+        in_m = loaded_masks_24 & routable
+        out_m = (~loaded_masks_24) & routable
+        K = self.k_dyn
+        top_in = torch.topk(cur_probs_24.masked_fill(~in_m, -1.0), k=K, dim=-1).values.clamp(min=0.0)
+        top_out = torch.topk(cur_probs_24.masked_fill(~out_m, -1.0), k=K, dim=-1).values.clamp(min=0.0)
+        want_top = torch.topk(cur_probs_24.masked_fill(~routable, -1e9), k=K, dim=-1).indices
+        oop_l = 1.0 - torch.gather(loaded_masks_24.float(), dim=-1, index=want_top).mean(dim=-1)
+        gap_l = top_out.mean(dim=-1) - top_in.mean(dim=-1)
+        ctx = F.silu(self.ctx_proj(pooled_l1.float()))
+        feats = torch.cat([
+            ctx, oop_l, gap_l,
+            oop_l.mean(dim=-1, keepdim=True),
+            oop_l.max(dim=-1, keepdim=True).values,
+            top_in.mean(dim=(-2, -1)).unsqueeze(-1),
+            top_out.mean(dim=(-2, -1)).unsqueeze(-1),
+            gap_l.mean(dim=-1, keepdim=True),
+            (top_out[..., 0] - top_in[..., 0]).mean(dim=-1, keepdim=True),
+        ], dim=-1)
+        return self.mlp(feats).squeeze(-1)
+
+
 class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
     """
     Packed MLX-Q4 Moonlight-16B-A3B-Instruct + Pure Router-Only DoubleRouter delta.
@@ -1933,6 +1974,17 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
                     hr.eval()
                     self.hybrid_routers.append(hr)
             self.coarse_router = self.oneshot_router
+            self.pinned_mask_24: Optional[torch.Tensor] = None
+            if delta_ckpt.get("switch_head_type") == "perlayer_v3" and delta_ckpt.get("switch_head") is not None:
+                self.switch_head = _PerLayerSwitchGateHead(self.D_MODEL, self.n_routed_layers, k_dyn=32 - self.n_pinned).to(device)
+                self.switch_head.load_state_dict(delta_ckpt["switch_head"], strict=True)
+                self.switch_head.eval()
+                self.switch_enabled = True
+                pm24 = torch.zeros((self.n_routed_layers, self.E_ROUTED), dtype=torch.bool, device=device)
+                if self.pinned_ids_perlayer:
+                    for s_i, pins in enumerate(self.pinned_ids_perlayer):
+                        pm24[s_i, pins] = True
+                self.pinned_mask_24 = pm24
         else:
             self.coarse_router = _MoonlightCoarseRouter(self.D_MODEL, self.E_ROUTED, n_pinned=self.n_pinned).to(device)
             self.coarse_router.load_state_dict(
@@ -2330,6 +2382,7 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
         swap_ms = 0.0
         layer_masks: list[Optional[torch.Tensor]] = [None] * self.n_routed_layers
         layer_overflow: list[bool] = [False] * self.n_routed_layers
+        hn2_win: list[torch.Tensor] = []
 
         for li in range(self.res_start, self.res_end):
             slot = li - self.res_start
@@ -2352,6 +2405,7 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
             attn_out = attn_out.transpose(1, 2).contiguous().view(B, T, self.N_HEADS * self.V_HEAD_DIM)
             h_attn = h + self._q4_linear(attn_out, ld["o_proj"])
             hn2 = self._rms_norm(h_attn, ld["post_ln"])
+            hn2_win.append(hn2[:, -16:, :].clone())
 
             if bypass_teacher:
                 layer_masks[slot] = None
@@ -2407,6 +2461,7 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
             "bypass_teacher": bypass_teacher,
             "has_overflow": any(layer_overflow),
             "l1_win": l1_h[:, -16:, :].clone(),
+            "hn2_win": hn2_win,
             "swaps": 0,
             "last_swap_delta": 0,
             "last_gate_p": 0.0,
@@ -2493,6 +2548,8 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
         state["just_swapped"] = False
 
         # Live SwitchGate check every 8 decode tokens
+        do_perlayer_switch = False
+        cur_probs_24 = None
         if (
             self.switch_head is not None
             and self.switch_enabled
@@ -2501,38 +2558,103 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
             and state["dec_step"] % 8 == 0
             and l1_win.size(1) >= 8
         ):
-            pooled = self.coarse_router.pool_window(l1_win)
-            new_cols, new_mask, _, new_probs = self.coarse_router.forward_from_pooled(pooled, top_m=self.top_m)
-            gp = float(torch.sigmoid(self.switch_head(pooled, new_probs, state["col_mask"], self.coarse_router.pinned_mask))[0].item())
-            state["last_gate_p"] = gp
-            if gp >= self.switch_threshold:
-                old_set = set(state["coarse_idx"][0].tolist())
-                new_list = new_cols[0].tolist()
-                delta_c = len(set(new_list) - old_set)
-                if delta_c > 0:
-                    sw_ms = self._ensure_cols_on_gpu(new_list)
-                    state["col_mask"] = new_mask
-                    state["coarse_idx"] = new_cols
-                    state["coarse_w"] = new_probs.gather(1, new_cols)
-                    state["has_overflow"] = any(int(c) not in self.col_to_slot for c in new_list)
-                    state["swaps"] += 1
-                    state["last_swap_delta"] = delta_c
-                    state["swap_ms"] += sw_ms
-                    state["just_swapped"] = True
+            if self.is_perlayer:
+                pooled_l1 = torch.cat([l1_win.mean(dim=1), l1_win.max(dim=1).values, l1_win[:, -1, :]], dim=-1)
+                cur_probs_24 = self.oneshot_router(pooled_l1).sigmoid()
+                loaded_24 = torch.stack([m[0] for m in state["layer_masks"]], dim=0).unsqueeze(0)
+                gp = float(torch.sigmoid(self.switch_head(pooled_l1, cur_probs_24, loaded_24, self.pinned_mask_24))[0].item())
+                state["last_gate_p"] = gp
+                do_perlayer_switch = (gp >= self.switch_threshold)
+            else:
+                pooled = self.coarse_router.pool_window(l1_win)
+                new_cols, new_mask, _, new_probs = self.coarse_router.forward_from_pooled(pooled, top_m=self.top_m)
+                gp = float(torch.sigmoid(self.switch_head(pooled, new_probs, state["col_mask"], self.coarse_router.pinned_mask))[0].item())
+                state["last_gate_p"] = gp
+                if gp >= self.switch_threshold:
+                    old_set = set(state["coarse_idx"][0].tolist())
+                    new_list = new_cols[0].tolist()
+                    delta_c = len(set(new_list) - old_set)
+                    if delta_c > 0:
+                        sw_ms = self._ensure_cols_on_gpu(new_list)
+                        state["col_mask"] = new_mask
+                        state["coarse_idx"] = new_cols
+                        state["coarse_w"] = new_probs.gather(1, new_cols)
+                        state["has_overflow"] = any(int(c) not in self.col_to_slot for c in new_list)
+                        state["swaps"] += 1
+                        state["last_swap_delta"] = delta_c
+                        state["swap_ms"] += sw_ms
+                        state["just_swapped"] = True
 
         bypass_teacher = state["bypass_teacher"]
         col_mask = state["col_mask"]
         if self.is_perlayer:
             l_masks = state["layer_masks"]
             l_ovf = state["layer_overflow"]
+            hn2_wins = state["hn2_win"]
+            total_delta_e = 0
+            total_sw_ms = 0.0
             for li in range(self.res_start, self.res_end):
                 slot = li - self.res_start
-                h = self._run_layer(
-                    h, li, pos, kv_cache,
-                    allowed_mask=(None if bypass_teacher else l_masks[slot]),
-                    bypass_teacher=bypass_teacher,
-                    has_overflow=l_ovf[slot],
-                )
+                ld = self.layers[li]
+                B, T, D = h.shape
+                hn = self._rms_norm(h, ld["in_ln"])
+                q = self._q4_linear(hn, ld["q_proj"]).view(B, T, self.N_HEADS, self.Q_HEAD_DIM).transpose(1, 2)
+                q_nope, q_pe = torch.split(q, [self.QK_NOPE_DIM, self.QK_ROPE_DIM], dim=-1)
+                ckv = self._q4_linear(hn, ld["kv_a_proj"])
+                compressed_kv, k_pe = torch.split(ckv, [self.KV_LORA_RANK, self.QK_ROPE_DIM], dim=-1)
+                k_pe = k_pe.view(B, T, 1, self.QK_ROPE_DIM).transpose(1, 2)
+                kv_norm = self._rms_norm(compressed_kv, ld["kv_a_ln"])
+                kv = self._q4_linear(kv_norm, ld["kv_b_proj"]).view(B, T, self.N_HEADS, self.QK_NOPE_DIM + self.V_HEAD_DIM).transpose(1, 2)
+                k_nope, v_states = torch.split(kv, [self.QK_NOPE_DIM, self.V_HEAD_DIM], dim=-1)
+                q_pe, k_pe = self._apply_rope(q_pe, k_pe, pos)
+                k_new = torch.cat([k_nope, k_pe.expand(B, self.N_HEADS, T, self.QK_ROPE_DIM)], dim=-1)
+                q_full = torch.cat([q_nope, q_pe], dim=-1)
+                k_prev, v_prev = kv_cache[li]
+                k_all = torch.cat([k_prev, k_new], dim=2)
+                v_all = torch.cat([v_prev, v_states], dim=2)
+                kv_cache[li] = (k_all, v_all)
+                attn_out = F.scaled_dot_product_attention(q_full, k_all, v_all, is_causal=False, scale=(self.Q_HEAD_DIM ** -0.5))
+                attn_out = attn_out.transpose(1, 2).contiguous().view(B, T, self.N_HEADS * self.V_HEAD_DIM)
+                h_attn = h + self._q4_linear(attn_out, ld["o_proj"])
+                hn2 = self._rms_norm(h_attn, ld["post_ln"])
+
+                if self.switch_head is not None:
+                    w_l = torch.cat([hn2_wins[slot], hn2], dim=1)
+                    if w_l.size(1) > 16:
+                        w_l = w_l[:, -16:, :]
+                    hn2_wins[slot] = w_l
+                    if do_perlayer_switch:
+                        pl_w = torch.cat([w_l.mean(dim=1), w_l.max(dim=1).values, w_l[:, -1, :]], dim=-1)
+                        ph_w = F.linear(w_l.float().reshape(-1, D), ld["orig_gate_w"]).sigmoid().mean(dim=0, keepdim=True)
+                        sc_l = self.hybrid_routers[slot](pl_w, ph_w)
+                        mk_new = torch.zeros((1, self.E_ROUTED), dtype=torch.bool, device=self.device)
+                        m_val = int(self.top_m)
+                        pins = self.pinned_ids_perlayer[slot] if (self.pinned_ids_perlayer and m_val >= len(self.pinned_ids_perlayer[slot])) else []
+                        if pins:
+                            mk_new[:, pins] = True
+                            sc_l[:, pins] = -1e9
+                        mk_new.scatter_(1, sc_l.topk(max(0, m_val - len(pins)), dim=-1).indices, True)
+                        de = int((mk_new & ~l_masks[slot]).sum().item())
+                        if de > 0:
+                            chosen = torch.where(mk_new[0])[0].tolist()
+                            total_sw_ms += self._ensure_layer_experts_on_gpu(slot, chosen)
+                            l_masks[slot] = mk_new
+                            l_ovf[slot] = any(int(e) not in self.layer_e_to_slot[slot] for e in chosen)
+                            total_delta_e += de
+
+                y = self._run_moe_ffn(hn2.reshape(-1, D), ld, (None if bypass_teacher else l_masks[slot]), bypass_teacher, has_overflow=l_ovf[slot])
+                h = h_attn + y.view(B, T, D)
+
+            if do_perlayer_switch and total_delta_e > 0:
+                state["swaps"] += 1
+                state["last_swap_delta"] = max(1, round(total_delta_e / self.n_routed_layers))
+                state["swap_ms"] += total_sw_ms
+                state["just_swapped"] = True
+                if cur_probs_24 is not None:
+                    hud_p = cur_probs_24.mean(dim=1)
+                    hud_c = hud_p.topk(min(self.top_m, self.E_ROUTED), dim=-1).indices
+                    state["coarse_idx"] = hud_c
+                    state["coarse_w"] = hud_p.gather(1, hud_c)
         else:
             has_overflow = state.get("has_overflow", False)
             for li in range(self.res_start, self.res_end):
@@ -2890,7 +3012,8 @@ def print_banner(eng: dict, ckpt_path: Path, use_color: bool):
         n_pin = len(getattr(eng["model"], "pinned_cols", []))
         kern = "Triton W4A16" if getattr(eng["model"], "use_triton", False) else "Eager Q4"
         if getattr(eng["model"], "has_shared_lora", False):
-            step_str = f"v3 Per-Layer HYBRID + Shared-LoRA r=16, {kern}, 100% frozen routed, {n_pin} pinned/L"
+            sw_tag = " + SwitchGate" if getattr(eng["model"], "switch_head", None) is not None else ""
+            step_str = f"v3 Per-Layer HYBRID + Shared-LoRA r=16{sw_tag}, {kern}, 100% frozen routed, {n_pin} pinned/L"
         elif getattr(eng["model"], "is_perlayer", False):
             w_tag = getattr(eng["model"], "winner_router", "hybrid").upper()
             step_str = f"v2 Per-Layer {w_tag}, {kern}, 100% frozen, {n_pin} pinned/L"

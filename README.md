@@ -229,6 +229,23 @@ To test whether Hungarian Vertical Alignment generalizes beyond 50M models, we e
 
 ![Moonlight-16B v1 -> v2 -> v3 Shared-LoRA Comparison](results_moonlight/moonlight_16b_v3_comparison.png)
 
+   - **`v3` + `PerLayerSwitchGateHead` + Complete Intelligence & Speed vs Baseline ([`train_moonlight_v3_switchgate.py`](train_moonlight_v3_switchgate.py), [`benchmark_v3_complete.py`](benchmark_v3_complete.py), `+0.81 MB` → `40.66 MB` total delta):**
+     Trained in **`2.57 min`** directly on top of finished `v3` (`M=32/64`, `λ_io = 0.15`), **`PerLayerSwitchGateHead`** achieves **`0%` false triggers across the entire `6×6` same-domain diagonal** (`Pure=2.8%`, `Trap=18.1%`, `Real=63.9%`), swaps **only `8.42 / 32` changed experts/layer** on real domain switches (`190.1 ms` `RAM → VRAM`), cuts **`A → B` Real-Switch PPL by `−30%` (`8.19 → 5.74`)**, and beats `Static` (`1.6837`), `Always Switch` (`1.6456`), and `Heuristic MeanOOP` (`1.5885`) at **`Mix Cost = 1.5815`** (closing **`78%`** of the gap to Oracle `1.5521`).
+
+| System (`Moonlight-16B Q4`, RTX 4060 8 GB) | `Val PPL` (1-Dom) | `Switch A→B` PPL | `VRAM` | Decode (`RAM → VRAM`) | Decode (`Real SSD /dev/sda2`) | E2E @ `256` tok (`SSD`) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Eager PyTorch Q4 (no kernel) | `4.640` | — | `5.26 GB` | `2.92 tok/s` | `2.92 tok/s` | — |
+| Bare Triton W4A16 (no LoRA/SW, 0 miss) | — | — | `5.27 GB` | `25.21 tok/s` | `25.21 tok/s` | — |
+| Token-MoE Warm-LRU **50%** (`15.66 miss`) | **`3.818`** | `3.818` | `~5.3 GB` | `17.04 tok/s` | **`3.10 tok/s`** | `3.10 tok/s` |
+| Token-MoE Warm-LRU **75%** (`2.80 miss`) | **`3.818`** | `3.818` | `~7.0 GB` | **`22.94 tok/s`** | **`11.09 tok/s`** | `11.09 tok/s` |
+| **`v3 + Shared-LoRA + SwitchGate` (50%)** | `4.171` (`+9.2%`) | **`5.74`** *(vs `8.19`)* | **`5.31 GB`** | **`21.07 tok/s` (`1.24×`)** | **`21.07 tok/s` (`6.79×`!)** | **`13.73` (`12.50` w/ 1 sw)** |
+| **`v3 + Shared-LoRA + SwitchGate` (75%)** | **`3.811` (`−0.2%`!)** | — | `~7.0 GB` | `21.07 tok/s` (`0.92×`*) | **`21.07 tok/s` (`1.90×`!)** | — |
+
+*\*Honest tradeoff: Unfused Shared-Expert LoRA `r=16` + `SwitchGate` adds `+19.6%` compute overhead (`25.21 → 21.07 tok/s`). Over fast PCIe `RAM → VRAM`, `v3` still beats `Warm-LRU 50%` (`1.24×`), while at `75%` `Warm-LRU` wins slightly (`0.92×`). Over **real cold physical SSD (`/dev/sda2`)**, `v3` dominates decisively at **both** budgets: **`6.79×` at `50%`** (`21.07` vs `3.10 tok/s`, **`+9.2%` PPL**, fits in `5.31 GB` VRAM!) and **`1.90×` at `75%`** (`21.07` vs `11.09 tok/s`, **actually beating the full 16B Teacher `3.811` vs `3.818`!**).*
+
+![Moonlight-16B v3 PerLayerSwitchGate Heatmap](results_moonlight/moonlight_16b_v3_switchgate_heatmap.png)
+![Moonlight-16B v3 Complete Speed & Intelligence Benchmark](results_moonlight/moonlight_16b_v3_full_benchmark.png)
+
 ---
 
 ## 3. 6-Domain Chat SFT & Live Causal Pruning Demo
@@ -351,8 +368,8 @@ Zero repo dependencies (`torch`, `tokenizers`, stdlib). Auto-detects Base vs SFT
 # Interactive chat / completion with live Expert HUD
 python3 infer.py results_sft/economy_s_double_router_sft.pt
 
-# Recommended: Moonlight-16B-A3B-Instruct Q4 v3 (Per-Layer HYBRID + Shared-LoRA r=16)
-# inside 8 GB RTX 4060 VRAM (5.30 GB VRAM, Triton W4A16 21.6-21.7 tok/s cold chat, M=32: +9.2%, M=48: -0.2%!):
+# Recommended: Moonlight-16B-A3B-Instruct Q4 v3 (Per-Layer HYBRID + Shared-LoRA r=16 + SwitchGate)
+# inside 8 GB RTX 4060 VRAM (5.31 GB VRAM, 21.07 tok/s, M=32: +9.2%, M=48: -0.2%, 6.79x SSD decode!):
 python3 infer.py results_moonlight/moonlight_16b_v3_shared_lora.pt --temp 0.2
 
 # Or v2 Per-Layer Hybrid (28.6 MB delta, 100% frozen experts):
@@ -396,7 +413,7 @@ Every experiment in this repository has a ready-to-run Colab/Jupyter notebook:
 ## Repository Layout
 
 - `infer.py` — Standalone one-file BF16/Q4 inference engine with KV-cache, auto-calibrated Expert HUD, and live `/prune` & `/drop` (supports native Base/SFT DoubleRouter checkpoints, Granite-3.1 deltas, and **16B `Moonlight-16B-A3B-Instruct` Q4** with real `RAM → VRAM` vertical-column swapping).
-- `retrofit_moonlight_audit.py`, `retrofit_moonlight_router.py`, `retrofit_moonlight_perlayer.py`, `retrofit_moonlight_v3_shared_lora.py` & `benchmark_moonlight_speed.py` — **16B Native Shared-Expert MoE** zero-shot audit, **`v1` Global Vertical** (`15.8 MB`), **`v2` Per-Layer Hybrid** (`28.6 MB`, `4.381`), **`v3` + Budget-Scaled Shared-Expert LoRA `r=16`** (`39.85 MB`, **`M=32: 4.171 [+9.2%]`, `M=48: 3.811 [−0.2%]`**), and real-hardware **Triton W4A16 / `RAM → VRAM` / SSD** offloading benchmark (`results_moonlight/`).
+- `retrofit_moonlight_audit.py`, `retrofit_moonlight_router.py`, `retrofit_moonlight_perlayer.py`, `retrofit_moonlight_v3_shared_lora.py`, `train_moonlight_v3_switchgate.py`, `benchmark_moonlight_speed.py` & `benchmark_v3_complete.py` — **16B Native Shared-Expert MoE** zero-shot audit, `v1` Global Vertical (`15.8 MB`), `v2` Per-Layer Hybrid (`28.6 MB`), **`v3` + Budget-Scaled Shared-Expert LoRA `r=16` + `PerLayerSwitchGateHead`** (`40.66 MB`, **`M=32: 4.171 [+9.2%]`, `M=48: 3.811 [−0.2%]`, `Switch: 8.19 → 5.74`**), and full **Triton W4A16 / `RAM → VRAM` / SSD** benchmarks (`results_moonlight/`).
 - `retrofit_moe.py` — Unsupervised Hungarian Vertical Alignment + Self-Distillation retrofit suite (`results_retrofit/`).
 - `retrofit_real_moe.py`, `retrofit_granite_distill.py`, `retrofit_granite_v2.py` & `retrofit_granite_v3.py` — Real 10T-token open-weights MoE alignment, v1 `PURE-KL` LoRA, v2 Pinned Super-Columns + `KL+CE`, and v3 Per-Layer Energy Pinning + **Pure Router-Only (`100%` frozen experts, `6.02 MB` delta)** on `Granite-3.1-1B-A400M` (`results_real_moe/`, `results_real_moe_v2/`, `results_real_moe_v3/`).
 - `model.py` & `fast_double_router.py` — Iso-FLOP `Dense`, `Token-MoE`, `DoubleRouter` (v4), and `GQA + SWA` compatible variant.

@@ -1,0 +1,88 @@
+{
+  "lambda_io": 0.15,
+  "avg_delta_experts_per_layer": {
+    "Pure (1-Dom)": 4.04,
+    "Trap (8-tok insert)": 5.72,
+    "Real Switch (A->B)": 8.42
+  },
+  "policies": {
+    "Static M=32 (never switch)": {
+      "Pure (1-Dom)": {
+        "trig_pct": 0.0,
+        "ppl": 4.27
+      },
+      "Trap (8-tok insert)": {
+        "trig_pct": 0.0,
+        "ppl": 3.71
+      },
+      "Real Switch (A->B)": {
+        "trig_pct": 0.0,
+        "ppl": 8.19
+      },
+      "mix_cost": 1.6837
+    },
+    "Always Switch (100%)": {
+      "Pure (1-Dom)": {
+        "trig_pct": 100.0,
+        "ppl": 4.15
+      },
+      "Trap (8-tok insert)": {
+        "trig_pct": 100.0,
+        "ppl": 3.67
+      },
+      "Real Switch (A->B)": {
+        "trig_pct": 100.0,
+        "ppl": 5.28
+      },
+      "mix_cost": 1.6456
+    },
+    "Heuristic MeanOOP (>=0.35)": {
+      "Pure (1-Dom)": {
+        "trig_pct": 6.9,
+        "ppl": 4.23
+      },
+      "Trap (8-tok insert)": {
+        "trig_pct": 19.4,
+        "ppl": 3.69
+      },
+      "Real Switch (A->B)": {
+        "trig_pct": 63.9,
+        "ppl": 5.79
+      },
+      "mix_cost": 1.5885
+    },
+    "Learned SwitchGate (g >= 0.50)": {
+      "Pure (1-Dom)": {
+        "trig_pct": 2.8,
+        "ppl": 4.22
+      },
+      "Trap (8-tok insert)": {
+        "trig_pct": 18.1,
+        "ppl": 3.69
+      },
+      "Real Switch (A->B)": {
+        "trig_pct": 63.9,
+        "ppl": 5.74
+      },
+      "mix_cost": 1.5815
+    },
+    "Oracle (true dL > lambda_io)": {
+      "Pure (1-Dom)": {
+        "trig_pct": 11.1,
+        "ppl": 4.14
+      },
+      "Trap (8-tok insert)": {
+        "trig_pct": 8.3,
+        "ppl": 3.64
+      },
+      "Real Switch (A->B)": {
+        "trig_pct": 77.8,
+        "ppl": 5.34
+      },
+      "mix_cost": 1.5521
+    }
+  },
+  "diag_false_trigger_pct": 0.0,
+  "offdiag_trigger_pct": 70.8,
+  "elapsed_sec": 153.3
+}
