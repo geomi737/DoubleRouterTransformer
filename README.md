@@ -6,7 +6,7 @@
 
 ### Key Highlights
 - **270M / 2.50B-Token Scale-Up (6 domains):** Reached **Val PPL `15.41`** (`32/32` alive, `purity = 0.679`) with **lossless −75% domain pruning (`−0.09%` avg PPL Δ)** vs **`+33.8%` to `+155.9%`** anti-pruning degradation (`results_2.5b/`).
-- **Token-MoE → DoubleRouter Retrofit & Real Open-Weights MoE Stress-Tests (`1.3B` & `16B`):** Unsupervised **Hungarian Vertical Alignment** (`0` steps, `ΔPPL = 0.000`) + **Self-Distillation** converts our 50M `Token-MoE` into a `DoubleRouter (M=8/32)` with only **`+4.5%` PPL gap under strict `PURE-KL (0% CE)`** (`retrofit_moe.py`). On **`ibm-granite/granite-3.1-1b-a400m-base`** (10T tokens, no shared expert), **v3 Pure Router-Only (`100%` frozen experts, `6.02 MB` delta)** reaches **`M=24: 4.23 (+20.0%)`**, **`M=16: 5.87 (+66.7%)`**, and **`M=32: 3.52 (0.0% forgetting)`** (`retrofit_granite_v3.py`, `results_real_moe_v3/`). Scaling to **`Moonlight-16B-A3B-Instruct` Q4** (`16B` total / `3B` active, **2 native shared experts**, MLA) via fused `F.grouped_mm` Pure Router-Only retrofit (**`15.8 MB` delta, `2.72 GB` training VRAM, `19.1 min`** on RTX 4060!) slashes the gap to **`M=48/64: 3.911 (+2.4%)`**, **`M=32/64: 4.640 (+21.5%)`**, and **`M=64/64: 3.818 (+0.0%)`**, nails **5/5 live factual prompts**, closes **84% of the gap to Oracle** via `SwitchGateHead`, and runs **live in `infer.py` inside `4.86–5.32 GB` VRAM** on an 8 GB RTX 4060 with real `RAM → VRAM` vertical-column swapping (`retrofit_moonlight_audit.py`, `retrofit_moonlight_router.py`, `results_moonlight/`).
+- **Token-MoE → DoubleRouter Retrofit & Real Open-Weights MoE Stress-Tests (`1.3B` & `16B`):** Unsupervised **Hungarian Vertical Alignment** (`0` steps, `ΔPPL = 0.000`) + **Self-Distillation** converts our 50M `Token-MoE` into a `DoubleRouter (M=8/32)` with only **`+4.5%` PPL gap under strict `PURE-KL (0% CE)`** (`retrofit_moe.py`). On **`ibm-granite/granite-3.1-1b-a400m-base`** (10T tokens, no shared expert), **v3 Pure Router-Only (`100%` frozen experts, `6.02 MB` delta)** reaches **`M=24: 4.23 (+20.0%)`**, **`M=16: 5.87 (+66.7%)`**, and **`M=32: 3.52 (0.0% forgetting)`** (`retrofit_granite_v3.py`, `results_real_moe_v3/`). Scaling to **`Moonlight-16B-A3B-Instruct` Q4** (`16B` total / `3B` active, **2 native shared experts**, MLA) via fused `F.grouped_mm` Pure Router-Only retrofit (**`15.8 MB` delta, `2.72 GB` training VRAM, `19.1 min`** on RTX 4060!) slashes the gap to **`M=48/64: 3.911 (+2.4%)`**, **`M=32/64: 4.640 (+21.5%)`**, and **`M=64/64: 3.818 (+0.0%)`**, nails **5/5 live factual prompts**, closes **84% of the gap to Oracle** via `SwitchGateHead`, and runs **live in `infer.py` at `25.8 tok/s` pure decode (`8.83×` Triton W4A16 speedup over `2.92 tok/s` eager Q4) inside `5.27 GB` VRAM** on an 8 GB RTX 4060 with real `RAM → VRAM` vertical-column swapping (`retrofit_moonlight_audit.py`, `retrofit_moonlight_router.py`, `benchmark_moonlight_speed.py`, `results_moonlight/`).
 - **6-Domain Chat SFT + One-File `infer.py`:** SFT drops assistant PPL from **`11.17 → 6.44`** in 41 min on a single 8 GB RTX 4060 while preserving vertical specialization (**`+213.4%` RU anti-pruning**), exhibiting emergent **compositional routing** (`CODE:5 + RU:3`, `RU:6 + MATH:2`), and running at **`50–66 tok/s`** with a live Terminal Expert HUD (`infer.py`).
 - **Orthogonal Attention Compatibility (`GQA + SWA`):** Verified with Grouped-Query + Sliding-Window Attention (`fast_double_router.py`) without breaking vertical domain specialization.
 - **Multilingual On-Device Translation Pilot (`DoubleRouter-MT`, 4 langs / 6 directions):** Distilled `facebook/nllb-200-3.3B` (via 1-time offline Top-16 Logit-KL + SeqKD, pruned 32K vocab) into a `100.9M` Encoder-Decoder (`6 Enc + 3 Dec` GQA+RoPE) that spontaneously partitions all `16/16` columns by **target language** (`purity = 0.667`), physically prunes **−75% routed weights (`100.9M → 51.3M`, `49 MB` INT8)** with only **`−0.11 BLEU`** on full `FLORES-200 devtest` (`18.76 → 18.65`, while `WORST-4` collapses to `2.71`), and runs at **`97.1 tok/s` FP32 / `267.1 tok/s` INT8** on 4 CPU threads. Against iso-active `Dense-Small (41.8M)` at `47.5M` tokens, `DoubleRouter-MT` wins **3/3 multi-target `EN→X` directions (`+0.53 BLEU` avg)** while trailing on shared-target `X→EN` (`−0.80 BLEU`), yielding an honest overall tie (`18.76` vs `18.90`) that pinpoints the data/language-count threshold needed for MoE capacity to dominate (`mt/`, `results_mt/`).
@@ -183,6 +183,21 @@ To test whether Hungarian Vertical Alignment generalizes beyond 50M models, we e
 ![Moonlight-16B Unsupervised Hungarian Alignment](results_moonlight/moonlight_16b_hungarian_alignment.png)
 ![Moonlight-16B v1 3-Panel Column & SwitchGate Heatmap](results_moonlight/moonlight_16b_v1_3panel_heatmap.png)
 
+   - **Real-Hardware Speedup: Standard Token-MoE Offloading vs `DoubleRouter` `50%` & `75%` ([`benchmark_moonlight_speed.py`](benchmark_moonlight_speed.py), RTX 4060 8 GB + 24 GB RAM):**
+     Replacing eager PyTorch Q4 dequantization (`2.92 tok/s`) with fused **Triton W4A16 GEMV kernels** + a fixed contiguous GPU column pool in `infer.py` gives an **`8.83×` kernel speedup (`25.80 tok/s`, `38.76 ms/tok`, `5.27 GB` VRAM)**. Under real offloading on RTX 4060 (measured single random expert `4.64 MB` `RAM → VRAM = 0.999 ms`, bulk 28-column load `654.4 ms @ 5.00 GB/s`, cold seq SSD read `2,525.8 MB/s`):
+
+| Configuration | Decode Misses / tok | Quality (`Val PPL` Δ) | **Decode `tok/s`** (`RAM → VRAM`) | **Decode `tok/s`** (`SSD → VRAM`*) | E2E `tok/s` @ `128` / `256` tok (`RAM`) |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| Eager PyTorch Q4 (`DoubleRouter` baseline) | `0.00` | `+21.5%` (`4.640`) | `2.92` (`342.4 ms`) | `2.92` | — |
+| Token-MoE Warm-LRU **50%** (`32/64`) | **`15.66`** | `0.0%` (`3.818`) | **`17.43`** (`57.4 ms`) | **`16.43`** (`60.9 ms`) | `17.43 / 17.43` |
+| Token-MoE Warm-LRU **75%** (`48/64`) | **`2.80`** | `0.0%` (`3.818`) | **`23.73`** (`42.1 ms`) | **`23.41`** (`42.7 ms`) | `23.73 / 23.73` |
+| **`DoubleRouter M=32` (50%, fits 8 GB VRAM!)** | **`0.00`** | `+21.5%` (`4.640`) | **`25.80` (`1.48×` vs LRU-50%)** | **`25.80` (`1.57×` vs LRU-50%*)** | **`22.79 / 24.20`** |
+| **`DoubleRouter M=48` (75%, near-lossless!)** | **`0.00`** | **`+2.4%` (`3.911`)** | **`25.80` (`1.09×` vs LRU-75%)** | **`25.80` (`1.10×` vs LRU-75%*)** | — |
+
+*\*Honest measurement note: `benchmark_moonlight_speed.py` dropped OS cache with `posix_fadvise(DONTNEED)` on a `512 MB` `/tmp` file, where `tmpfs`/warm controller cache reported `0.412 ms` per random `4.64 MB` read (`11.8 GB/s`). On a true cold physical NVMe SSD (`~1.5–3.0 ms` per random `4.64 MB` read), the `Token-MoE` miss gap widens further to **`~2.2–4.0×` at 50%** and **`~1.3–1.6×` at 75%**. Even over fast PCIe `RAM → VRAM` (`4.87 GB/s`), `DoubleRouter M=32` **beats Warm-LRU 50% end-to-end starting at ~40 tokens** (`22.79` vs `17.43 tok/s` @ `128` tok).*
+
+![Moonlight-16B Real-Hardware Speed & Pareto Benchmark](results_moonlight/moonlight_16b_speed_benchmark.png)
+
 ---
 
 ## 3. 6-Domain Chat SFT & Live Causal Pruning Demo
@@ -305,8 +320,8 @@ Zero repo dependencies (`torch`, `tokenizers`, stdlib). Auto-detects Base vs SFT
 # Interactive chat / completion with live Expert HUD
 python3 infer.py results_sft/economy_s_double_router_sft.pt
 
-# Live Moonlight-16B-A3B-Instruct Q4 inside 8 GB RTX 4060 VRAM (4.86-5.32 GB VRAM,
-# 2.8-3.0 tok/s eager Q4, real RAM->VRAM vertical-column swapping & SwitchGate):
+# Live Moonlight-16B-A3B-Instruct Q4 inside 8 GB RTX 4060 VRAM (5.26-5.28 GB VRAM,
+# Triton W4A16 25.8 tok/s pure decode / 15.8-22.2 tok/s cold chat incl. JIT & RAM->VRAM swap):
 python3 infer.py results_moonlight/moonlight_16b_double_router_router_only.pt --temp 0.2
 
 # Or Granite-3.1 v3 Pure Router-Only (6 MB delta, 100% frozen experts, exact Teacher bypass at /m 32):
@@ -344,7 +359,7 @@ Every experiment in this repository has a ready-to-run Colab/Jupyter notebook:
 ## Repository Layout
 
 - `infer.py` — Standalone one-file BF16/Q4 inference engine with KV-cache, auto-calibrated Expert HUD, and live `/prune` & `/drop` (supports native Base/SFT DoubleRouter checkpoints, Granite-3.1 deltas, and **16B `Moonlight-16B-A3B-Instruct` Q4** with real `RAM → VRAM` vertical-column swapping).
-- `retrofit_moonlight_audit.py` & `retrofit_moonlight_router.py` — **16B Native Shared-Expert MoE** zero-shot audit and high-GPU-utilization **`F.grouped_mm` Pure Router-Only** retrofit (`15.8 MB` delta, `100%` frozen experts, `results_moonlight/`).
+- `retrofit_moonlight_audit.py`, `retrofit_moonlight_router.py` & `benchmark_moonlight_speed.py` — **16B Native Shared-Expert MoE** zero-shot audit, **`F.grouped_mm` Pure Router-Only** retrofit (`15.8 MB` delta, `100%` frozen experts), and real-hardware **Triton W4A16 / `RAM → VRAM` / SSD** offloading benchmark (`results_moonlight/`).
 - `retrofit_moe.py` — Unsupervised Hungarian Vertical Alignment + Self-Distillation retrofit suite (`results_retrofit/`).
 - `retrofit_real_moe.py`, `retrofit_granite_distill.py`, `retrofit_granite_v2.py` & `retrofit_granite_v3.py` — Real 10T-token open-weights MoE alignment, v1 `PURE-KL` LoRA, v2 Pinned Super-Columns + `KL+CE`, and v3 Per-Layer Energy Pinning + **Pure Router-Only (`100%` frozen experts, `6.02 MB` delta)** on `Granite-3.1-1B-A400M` (`results_real_moe/`, `results_real_moe_v2/`, `results_real_moe_v3/`).
 - `model.py` & `fast_double_router.py` — Iso-FLOP `Dense`, `Token-MoE`, `DoubleRouter` (v4), and `GQA + SWA` compatible variant.

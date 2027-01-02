@@ -1,0 +1,96 @@
+{
+  "device": "NVIDIA GeForce RTX 4060",
+  "model": "Moonlight-16B-A3B-Instruct Q4 (M=32/64 & M=48/64)",
+  "lru_misses_per_tok": {
+    "cap_32_50pct": 15.66,
+    "cap_48_75pct": 2.8
+  },
+  "quality": {
+    "teacher_ppl": 3.818,
+    "m48_ppl": 3.911,
+    "m48_gap_pct": 2.43,
+    "m32_ppl": 4.64,
+    "m32_gap_pct": 21.52
+  },
+  "kernels": {
+    "eager_q4_tok_s": 2.92,
+    "eager_q4_ms_tok": 342.38,
+    "triton_w4a16_tok_s": 25.8,
+    "triton_w4a16_ms_tok": 38.76,
+    "kernel_speedup_x": 8.83,
+    "vram_gb_triton_m32": 5.27
+  },
+  "pcie": {
+    "expert_mb": 4.64,
+    "column_mb": 111.38,
+    "single_expert_mean_ms": 0.999,
+    "single_expert_median_ms": 0.99,
+    "single_expert_bw_gbs": 4.87,
+    "bulk_28cols_ms": 654.4,
+    "bulk_44cols_est_ms": 1028.3,
+    "bulk_col_bw_gbs": 5.0
+  },
+  "live_ram_to_vram": {
+    "token_moe_lru_50_tok_s": 17.43,
+    "token_moe_lru_50_ms_tok": 57.38,
+    "dr_speedup_vs_lru50_x": 1.48,
+    "token_moe_lru_75_tok_s": 23.73,
+    "token_moe_lru_75_ms_tok": 42.14,
+    "dr_speedup_vs_lru75_x": 1.09
+  },
+  "nvme_raw": {
+    "seq_col_read_mbs": 2525.8,
+    "rand_expert_read_ms": 0.412,
+    "rand_expert_read_mbs": 11806.2,
+    "cache_dropped": true
+  },
+  "nvme_offload": {
+    "miss_penalty_ms": 1.411,
+    "token_moe_lru_50_tok_s": 16.43,
+    "token_moe_lru_50_ms_tok": 60.86,
+    "dr_speedup_vs_lru50_x": 1.57,
+    "token_moe_lru_75_tok_s": 23.41,
+    "token_moe_lru_75_ms_tok": 42.71,
+    "dr_speedup_vs_lru75_x": 1.1,
+    "dr_load_28cols_ms": 1949.0,
+    "dr_load_44cols_ms": 3062.7
+  },
+  "e2e_by_length": {
+    "64": {
+      "dr_m32_ram_tok_s": 20.41,
+      "dr_m32_nvme_tok_s": 14.45,
+      "dr_m48_nvme_tok_s": 11.55,
+      "lru50_ram_tok_s": 17.43,
+      "lru75_ram_tok_s": 23.73,
+      "lru50_nvme_tok_s": 16.43,
+      "lru75_nvme_tok_s": 23.41
+    },
+    "128": {
+      "dr_m32_ram_tok_s": 22.79,
+      "dr_m32_nvme_tok_s": 18.52,
+      "dr_m48_nvme_tok_s": 15.95,
+      "lru50_ram_tok_s": 17.43,
+      "lru75_ram_tok_s": 23.73,
+      "lru50_nvme_tok_s": 16.43,
+      "lru75_nvme_tok_s": 23.41
+    },
+    "256": {
+      "dr_m32_ram_tok_s": 24.2,
+      "dr_m32_nvme_tok_s": 21.56,
+      "dr_m48_nvme_tok_s": 19.71,
+      "lru50_ram_tok_s": 17.43,
+      "lru75_ram_tok_s": 23.73,
+      "lru50_nvme_tok_s": 16.43,
+      "lru75_nvme_tok_s": 23.41
+    },
+    "512": {
+      "dr_m32_ram_tok_s": 24.97,
+      "dr_m32_nvme_tok_s": 23.49,
+      "dr_m48_nvme_tok_s": 22.35,
+      "lru50_ram_tok_s": 17.43,
+      "lru75_ram_tok_s": 23.73,
+      "lru50_nvme_tok_s": 16.43,
+      "lru75_nvme_tok_s": 23.41
+    }
+  }
+}

@@ -1449,11 +1449,207 @@ class _MoonlightSwitchGateHead(nn.Module):
         return self.mlp(feats).squeeze(-1)
 
 
+# =============================================================================
+# 6. Fused Triton W4A16 GEMV Kernels for MLX Group-64 INT4 (Zero Temp VRAM)
+# =============================================================================
+
+try:
+    os.environ.setdefault("TRITON_CACHE_DIR", "/tmp/triton_cache")
+    import triton
+    import triton.language as tl
+    _HAS_TRITON = True
+except Exception:
+    triton = None
+    tl = None
+    _HAS_TRITON = False
+
+
+if _HAS_TRITON:
+    @triton.jit
+    def _triton_q4_gemv_kernel(
+        X_ptr, W_ptr, S_ptr, B_ptr, Y_ptr,
+        N, K_GROUPS,
+        stride_wn, stride_sn,
+        BLOCK_N: tl.constexpr,
+    ):
+        pid_n = tl.program_id(0)
+        offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
+        mask_n = offs_n < N
+        offs_n64 = offs_n.to(tl.int64)
+        offs_j = tl.arange(0, 8)
+        acc = tl.zeros((BLOCK_N,), dtype=tl.float32)
+
+        for g in range(K_GROUPS):
+            w_ptrs = W_ptr + offs_n64[:, None] * stride_wn + (g * 8 + offs_j[None, :])
+            w_pack = tl.load(w_ptrs, mask=mask_n[:, None], other=0)
+            x_base = g * 64 + offs_j * 8
+            dot_q = tl.zeros((BLOCK_N, 8), dtype=tl.float32)
+            sum_x = tl.zeros((8,), dtype=tl.float32)
+            for n in tl.static_range(8):
+                x_n = tl.load(X_ptr + x_base + n).to(tl.float32)
+                q_n = ((w_pack >> (n * 4)) & 0xF).to(tl.float32)
+                dot_q += q_n * x_n[None, :]
+                sum_x += x_n
+            s_ptr = S_ptr + offs_n64 * stride_sn + g
+            b_ptr = B_ptr + offs_n64 * stride_sn + g
+            s = tl.load(s_ptr, mask=mask_n, other=0.0).to(tl.float32)
+            b = tl.load(b_ptr, mask=mask_n, other=0.0).to(tl.float32)
+            acc += s * tl.sum(dot_q, axis=1) + b * tl.sum(sum_x, axis=0)
+
+        tl.store(Y_ptr + offs_n, acc, mask=mask_n)
+
+    @triton.jit
+    def _triton_q4_moe_gate_up_silu_kernel(
+        X_ptr,
+        WG_ptr, SG_ptr, BG_ptr,
+        WU_ptr, SU_ptr, BU_ptr,
+        SLOT_ptr, OUT_ptr,
+        N, K_GROUPS,
+        stride_we, stride_wn, stride_se, stride_sn,
+        BLOCK_N: tl.constexpr,
+    ):
+        pid_n = tl.program_id(0)
+        pid_e = tl.program_id(1)
+        e_slot = tl.load(SLOT_ptr + pid_e).to(tl.int64)
+        offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
+        mask_n = offs_n < N
+        offs_n64 = offs_n.to(tl.int64)
+        offs_j = tl.arange(0, 8)
+        w_base = e_slot * stride_we + offs_n64[:, None] * stride_wn
+        s_base = e_slot * stride_se + offs_n64 * stride_sn
+
+        acc_g = tl.zeros((BLOCK_N,), dtype=tl.float32)
+        acc_u = tl.zeros((BLOCK_N,), dtype=tl.float32)
+
+        for g in range(K_GROUPS):
+            col_j = g * 8 + offs_j[None, :]
+            wg_pack = tl.load(WG_ptr + w_base + col_j, mask=mask_n[:, None], other=0)
+            wu_pack = tl.load(WU_ptr + w_base + col_j, mask=mask_n[:, None], other=0)
+            x_base = g * 64 + offs_j * 8
+            dot_g = tl.zeros((BLOCK_N, 8), dtype=tl.float32)
+            dot_u = tl.zeros((BLOCK_N, 8), dtype=tl.float32)
+            sum_x = tl.zeros((8,), dtype=tl.float32)
+            for n in tl.static_range(8):
+                x_n = tl.load(X_ptr + x_base + n).to(tl.float32)
+                qg = ((wg_pack >> (n * 4)) & 0xF).to(tl.float32)
+                qu = ((wu_pack >> (n * 4)) & 0xF).to(tl.float32)
+                dot_g += qg * x_n[None, :]
+                dot_u += qu * x_n[None, :]
+                sum_x += x_n
+            sx = tl.sum(sum_x, axis=0)
+            sg = tl.load(SG_ptr + s_base + g, mask=mask_n, other=0.0).to(tl.float32)
+            bg = tl.load(BG_ptr + s_base + g, mask=mask_n, other=0.0).to(tl.float32)
+            su = tl.load(SU_ptr + s_base + g, mask=mask_n, other=0.0).to(tl.float32)
+            bu = tl.load(BU_ptr + s_base + g, mask=mask_n, other=0.0).to(tl.float32)
+            acc_g += sg * tl.sum(dot_g, axis=1) + bg * sx
+            acc_u += su * tl.sum(dot_u, axis=1) + bu * sx
+
+        out_val = (acc_g * tl.sigmoid(acc_g)) * acc_u
+        tl.store(OUT_ptr + pid_e.to(tl.int64) * N + offs_n, out_val, mask=mask_n)
+
+    @triton.jit
+    def _triton_q4_moe_down_kernel(
+        X_ptr, W_ptr, S_ptr, B_ptr,
+        SLOT_ptr, OUT_ptr,
+        N, K_GROUPS,
+        stride_xe, stride_we, stride_wn, stride_se, stride_sn,
+        BLOCK_N: tl.constexpr,
+    ):
+        pid_n = tl.program_id(0)
+        pid_e = tl.program_id(1)
+        e_slot = tl.load(SLOT_ptr + pid_e).to(tl.int64)
+        offs_n = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
+        mask_n = offs_n < N
+        offs_n64 = offs_n.to(tl.int64)
+        offs_j = tl.arange(0, 8)
+        x_row = X_ptr + pid_e.to(tl.int64) * stride_xe
+        w_base = e_slot * stride_we + offs_n64[:, None] * stride_wn
+        s_base = e_slot * stride_se + offs_n64 * stride_sn
+
+        acc = tl.zeros((BLOCK_N,), dtype=tl.float32)
+        for g in range(K_GROUPS):
+            w_pack = tl.load(W_ptr + w_base + (g * 8 + offs_j[None, :]), mask=mask_n[:, None], other=0)
+            x_base = g * 64 + offs_j * 8
+            dot_q = tl.zeros((BLOCK_N, 8), dtype=tl.float32)
+            sum_x = tl.zeros((8,), dtype=tl.float32)
+            for n in tl.static_range(8):
+                x_n = tl.load(x_row + x_base + n).to(tl.float32)
+                q_n = ((w_pack >> (n * 4)) & 0xF).to(tl.float32)
+                dot_q += q_n * x_n[None, :]
+                sum_x += x_n
+            s = tl.load(S_ptr + s_base + g, mask=mask_n, other=0.0).to(tl.float32)
+            b = tl.load(B_ptr + s_base + g, mask=mask_n, other=0.0).to(tl.float32)
+            acc += s * tl.sum(dot_q, axis=1) + b * tl.sum(sum_x, axis=0)
+
+        tl.store(OUT_ptr + pid_e.to(tl.int64) * N + offs_n, acc, mask=mask_n)
+
+
+def triton_q4_gemv(x_1d: torch.Tensor, w_i32: torch.Tensor, s_f16: torch.Tensor, b_f16: torch.Tensor, out_dtype=None) -> torch.Tensor:
+    N = w_i32.shape[0]
+    K_GROUPS = s_f16.shape[1]
+    out = torch.empty((N,), dtype=(x_1d.dtype if out_dtype is None else out_dtype), device=x_1d.device)
+    BLOCK_N = 32 if N > 4096 else 16
+    grid = (triton.cdiv(N, BLOCK_N),)
+    _triton_q4_gemv_kernel[grid](
+        x_1d.contiguous(), w_i32, s_f16, b_f16, out,
+        N, K_GROUPS, w_i32.stride(0), s_f16.stride(0),
+        BLOCK_N=BLOCK_N, num_warps=4,
+    )
+    return out
+
+
+def triton_q4_moe_gate_up_silu(
+    x_1d: torch.Tensor,
+    wg_3d: torch.Tensor, sg_3d: torch.Tensor, bg_3d: torch.Tensor,
+    wu_3d: torch.Tensor, su_3d: torch.Tensor, bu_3d: torch.Tensor,
+    slot_ids_i32: torch.Tensor,
+    out_dtype=None,
+) -> torch.Tensor:
+    K_ACT = slot_ids_i32.shape[0]
+    N = wg_3d.shape[1]
+    K_GROUPS = sg_3d.shape[2]
+    out = torch.empty((K_ACT, N), dtype=(x_1d.dtype if out_dtype is None else out_dtype), device=x_1d.device)
+    BLOCK_N = 16
+    grid = (triton.cdiv(N, BLOCK_N), K_ACT)
+    _triton_q4_moe_gate_up_silu_kernel[grid](
+        x_1d.contiguous(),
+        wg_3d, sg_3d, bg_3d,
+        wu_3d, su_3d, bu_3d,
+        slot_ids_i32, out,
+        N, K_GROUPS,
+        wg_3d.stride(0), wg_3d.stride(1), sg_3d.stride(0), sg_3d.stride(1),
+        BLOCK_N=BLOCK_N, num_warps=4,
+    )
+    return out
+
+
+def triton_q4_moe_down(
+    x_2d: torch.Tensor,
+    wd_3d: torch.Tensor, sd_3d: torch.Tensor, bd_3d: torch.Tensor,
+    slot_ids_i32: torch.Tensor,
+    out_dtype=None,
+) -> torch.Tensor:
+    K_ACT = slot_ids_i32.shape[0]
+    N = wd_3d.shape[1]
+    K_GROUPS = sd_3d.shape[2]
+    out = torch.empty((K_ACT, N), dtype=(x_2d.dtype if out_dtype is None else out_dtype), device=x_2d.device)
+    BLOCK_N = 16
+    grid = (triton.cdiv(N, BLOCK_N), K_ACT)
+    _triton_q4_moe_down_kernel[grid](
+        x_2d.contiguous(), wd_3d, sd_3d, bd_3d,
+        slot_ids_i32, out,
+        N, K_GROUPS,
+        x_2d.stride(0), wd_3d.stride(0), wd_3d.stride(1), sd_3d.stride(0), sd_3d.stride(1),
+        BLOCK_N=BLOCK_N, num_warps=4,
+    )
+    return out
+
+
 class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
     """
     Packed MLX-Q4 Moonlight-16B-A3B-Instruct + Pure Router-Only DoubleRouter delta.
-    Keeps all 64 vertical columns (L2..L25) in Host RAM (~7.48 GB) and caches up to
-    `max_vram_cols` active columns in GPU VRAM with real RAM -> VRAM swapping.
+    Uses fused Triton W4A16 GEMV kernels (zero temp VRAM) and a fixed contiguous GPU
+    column pool with real RAM -> VRAM vertical-column swapping.
     """
 
     D_MODEL = 2048
@@ -1486,6 +1682,7 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
         self.res_end = int(delta_ckpt.get("resident_end", 26))
         self.n_routed_layers = self.res_end - self.res_start
         self.is_v3 = True
+        self.use_triton = bool(_HAS_TRITON and device.type == "cuda")
 
         self.cfg = ScaleConfig(
             vocab_size=self.VOCAB_SIZE,
@@ -1543,9 +1740,9 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
 
         def get_q4_gpu(prefix: str):
             return (
-                get_t(f"{prefix}.weight").to(device),
-                get_t(f"{prefix}.scales").to(device),
-                get_t(f"{prefix}.biases").to(device),
+                get_t(f"{prefix}.weight").view(torch.int32).to(device).contiguous(),
+                get_t(f"{prefix}.scales").to(device).contiguous(),
+                get_t(f"{prefix}.biases").to(device).contiguous(),
             )
 
         # Embeddings stay packed Q4 on CPU (0 MB VRAM)
@@ -1601,14 +1798,14 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
                     ld["gain"] = float(dl["out_gain"])
                     ld["slot"] = slot
 
-                    # Store all 64 pre-permuted packed Q4 experts in Host RAM (column-major)
-                    eg_w = get_t(f"{p}.mlp.switch_mlp.gate_proj.weight")[perm].contiguous()
+                    # Store all 64 pre-permuted packed Q4 experts in Host RAM (column-major, int32 view for Triton)
+                    eg_w = get_t(f"{p}.mlp.switch_mlp.gate_proj.weight")[perm].view(torch.int32).contiguous()
                     eg_s = get_t(f"{p}.mlp.switch_mlp.gate_proj.scales")[perm].contiguous()
                     eg_b = get_t(f"{p}.mlp.switch_mlp.gate_proj.biases")[perm].contiguous()
-                    eu_w = get_t(f"{p}.mlp.switch_mlp.up_proj.weight")[perm].contiguous()
+                    eu_w = get_t(f"{p}.mlp.switch_mlp.up_proj.weight")[perm].view(torch.int32).contiguous()
                     eu_s = get_t(f"{p}.mlp.switch_mlp.up_proj.scales")[perm].contiguous()
                     eu_b = get_t(f"{p}.mlp.switch_mlp.up_proj.biases")[perm].contiguous()
-                    ed_w = get_t(f"{p}.mlp.switch_mlp.down_proj.weight")[perm].contiguous()
+                    ed_w = get_t(f"{p}.mlp.switch_mlp.down_proj.weight")[perm].view(torch.int32).contiguous()
                     ed_s = get_t(f"{p}.mlp.switch_mlp.down_proj.scales")[perm].contiguous()
                     ed_b = get_t(f"{p}.mlp.switch_mlp.down_proj.biases")[perm].contiguous()
                     for c in range(self.E_ROUTED):
@@ -1652,17 +1849,38 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
             self.switch_head.eval()
             self.switch_enabled = True
 
-        # GPU Vertical Column Cache (capped for 8 GB RTX 4060 with desktop/CUDA headroom)
+        # Fixed Contiguous GPU Column Pool (zero fragmentation, zero torch.stack on decode!)
         if device.type == "cuda":
             total_vram_gb = torch.cuda.get_device_properties(device).total_memory / (1024 ** 3)
             self.max_vram_cols = 36 if total_vram_gb <= 10.5 else 64
         else:
             self.max_vram_cols = 64
-        self.gpu_cols: dict[int, list[tuple]] = {}
+
+        ref_t = self.ram_cols[0][0]
+        self.gpu_pool: list[tuple[torch.Tensor, ...]] = []
+        for _ in range(self.n_routed_layers):
+            self.gpu_pool.append(tuple(
+                torch.empty((self.max_vram_cols, *t.shape), dtype=t.dtype, device=device)
+                for t in ref_t
+            ))
+        # Reusable 6-expert scratch buffer for overflow (/m 48, /m 64 on 8 GB GPU)
+        self._scratch_6 = tuple(
+            torch.empty((self.K_ACTIVE, *t.shape), dtype=t.dtype, device=device)
+            for t in ref_t
+        )
+        self._arange_6 = torch.arange(self.K_ACTIVE, dtype=torch.int32, device=device)
+
+        self.col_to_slot: dict[int, int] = {}
+        self.slot_to_col: list[Optional[int]] = [None] * self.max_vram_cols
+        self.col_to_slot_gpu = torch.full((self.E_ROUTED,), -1, dtype=torch.int32, device=device)
         self._last_swap_ms = 0.0
-        # Pre-warm pinned columns onto GPU
+        # Pre-warm pinned columns onto GPU pool
         if self.pinned_cols:
             self._ensure_cols_on_gpu(self.pinned_cols)
+
+    @property
+    def gpu_cols(self) -> dict[int, int]:
+        return self.col_to_slot
 
     def _dequant_q4(self, w_u32: torch.Tensor, scales: torch.Tensor, biases: torch.Tensor, out_dtype=None) -> torch.Tensor:
         dt = self.model_dtype if out_dtype is None else out_dtype
@@ -1675,6 +1893,9 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
         return out.reshape(*orig_lead, in_dim).to(dt)
 
     def _q4_linear(self, x: torch.Tensor, q4: tuple[torch.Tensor, torch.Tensor, torch.Tensor]) -> torch.Tensor:
+        if self.use_triton and x.numel() == x.shape[-1]:
+            y = triton_q4_gemv(x.reshape(-1), q4[0], q4[1], q4[2], out_dtype=x.dtype)
+            return y.view(*x.shape[:-1], -1)
         w = self._dequant_q4(q4[0], q4[1], q4[2], out_dtype=x.dtype)
         return F.linear(x, w)
 
@@ -1696,36 +1917,42 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
     def _ensure_cols_on_gpu(self, col_ids: list[int]) -> float:
         want = [int(c) for c in col_ids]
         want_set = set(want)
-        # Keep only up to max_vram_cols in GPU cache (never OOM at /m 64)
-        to_load = [c for c in want if c not in self.gpu_cols]
+        to_load = [c for c in want if c not in self.col_to_slot]
         if not to_load:
             return 0.0
-        target_missing = to_load[: self.max_vram_cols]
-        evicted = False
-        if len(self.gpu_cols) + len(target_missing) > self.max_vram_cols:
-            drop_candidates = [c for c in list(self.gpu_cols.keys()) if c not in want_set]
+
+        free_slots = [s for s, c in enumerate(self.slot_to_col) if c is None]
+        if len(free_slots) < len(to_load):
+            need_evict = len(to_load) - len(free_slots)
+            drop_candidates = [c for c in self.col_to_slot.keys() if c not in want_set]
             # Never evict pinned columns unless necessary
             drop_candidates.sort(key=lambda c: (c in self.pinned_cols, c))
-            for c in drop_candidates:
-                if len(self.gpu_cols) + len(target_missing) <= self.max_vram_cols:
-                    break
-                del self.gpu_cols[c]
-                evicted = True
-        if evicted and self.device.type == "cuda":
-            torch.cuda.empty_cache()
+            for c in drop_candidates[:need_evict]:
+                s = self.col_to_slot.pop(c)
+                self.slot_to_col[s] = None
+                free_slots.append(s)
 
-        room = max(0, self.max_vram_cols - len(self.gpu_cols))
-        actual_load = target_missing[:room]
+        actual_load = to_load[: len(free_slots)]
         if not actual_load:
             return 0.0
 
         t0 = time.perf_counter()
-        for c in actual_load:
+        for c, ps in zip(actual_load, free_slots):
             ram_slots = self.ram_cols[c]
-            gpu_slots = []
-            for tup in ram_slots:
-                gpu_slots.append(tuple(t.to(self.device, non_blocking=True) for t in tup))
-            self.gpu_cols[c] = gpu_slots
+            for l_slot in range(self.n_routed_layers):
+                src_tup = ram_slots[l_slot]
+                dst_tup = self.gpu_pool[l_slot]
+                for j in range(9):
+                    dst_tup[j][ps].copy_(src_tup[j], non_blocking=True)
+            self.col_to_slot[c] = ps
+            self.slot_to_col[ps] = c
+
+        # Update tiny 64-element GPU lookup map once per swap
+        lut = [-1] * self.E_ROUTED
+        for c, ps in self.col_to_slot.items():
+            lut[c] = ps
+        self.col_to_slot_gpu.copy_(torch.tensor(lut, dtype=torch.int32, device=self.device))
+
         if self.device.type == "cuda":
             torch.cuda.synchronize()
         return (time.perf_counter() - t0) * 1000.0
@@ -1742,9 +1969,11 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
 
     def _lm_head_last(self, h_last: torch.Tensor) -> torch.Tensor:
         hn = self._rms_norm(h_last, self.final_norm)
-        B, D = hn.shape[0], hn.shape[-1]
-        out = torch.empty((B, self.VOCAB_SIZE), dtype=torch.float32, device=self.device)
         lw, ls, lb = self.lm_head
+        if self.use_triton and hn.shape[0] == 1:
+            return triton_q4_gemv(hn[0], lw, ls, lb, out_dtype=torch.float32).unsqueeze(0)
+        B = hn.shape[0]
+        out = torch.empty((B, self.VOCAB_SIZE), dtype=torch.float32, device=self.device)
         chunk = 16384
         for v0 in range(0, self.VOCAB_SIZE, chunk):
             v1 = min(v0 + chunk, self.VOCAB_SIZE)
@@ -1757,20 +1986,31 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
         if slot is None:
             it = torch.tensor(e_ids, dtype=torch.long, device=self.device)
             return (
-                ld["eg"][0].view(torch.int32)[it], ld["eg"][1][it], ld["eg"][2][it],
-                ld["eu"][0].view(torch.int32)[it], ld["eu"][1][it], ld["eu"][2][it],
-                ld["ed"][0].view(torch.int32)[it], ld["ed"][1][it], ld["ed"][2][it],
+                ld["eg"][0][it], ld["eg"][1][it], ld["eg"][2][it],
+                ld["eu"][0][it], ld["eu"][1][it], ld["eu"][2][it],
+                ld["ed"][0][it], ld["ed"][1][it], ld["ed"][2][it],
             )
-        tups = []
-        for e in e_ids:
-            g = self.gpu_cols.get(e)
-            if g is not None:
-                tups.append(g[slot])
+        pool_tup = self.gpu_pool[slot]
+        sc = self._scratch_6
+        for k_i, e in enumerate(e_ids):
+            ps = self.col_to_slot.get(e)
+            if ps is not None:
+                for j in range(9):
+                    sc[j][k_i].copy_(pool_tup[j][ps], non_blocking=True)
             else:
-                tups.append(tuple(t.to(self.device) for t in self.ram_cols[e][slot]))
-        return tuple(torch.stack([tp[j] for tp in tups], dim=0) for j in range(9))
+                ram_tup = self.ram_cols[e][slot]
+                for j in range(9):
+                    sc[j][k_i].copy_(ram_tup[j], non_blocking=True)
+        return tuple(sc[j][: len(e_ids)] for j in range(9))
 
-    def _run_moe_ffn(self, x: torch.Tensor, ld: dict, allowed_mask: Optional[torch.Tensor], bypass_teacher: bool):
+    def _run_moe_ffn(
+        self,
+        x: torch.Tensor,
+        ld: dict,
+        allowed_mask: Optional[torch.Tensor],
+        bypass_teacher: bool,
+        has_overflow: bool = False,
+    ):
         # x: [BT, D]
         N_tok, D = x.shape
         sh = F.silu(self._q4_linear(x, ld["sh_gate"])) * self._q4_linear(x, ld["sh_up"])
@@ -1796,12 +2036,30 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
         topk_w = (topk_w / (topk_w.sum(dim=-1, keepdim=True) + 1e-20)) * self.ROUTED_SCALE * gain
         topk_w = topk_w.to(x.dtype)
 
-        if N_tok == 1:
+        if N_tok == 1 and self.use_triton:
+            if slot is None:
+                slot_ids = topk_idx[0].to(torch.int32)
+                gw_3d, gs_3d, gb_3d = ld["eg"]
+                uw_3d, us_3d, ub_3d = ld["eu"]
+                dw_3d, ds_3d, db_3d = ld["ed"]
+            elif not has_overflow:
+                slot_ids = self.col_to_slot_gpu[topk_idx[0]]
+                gw_3d, gs_3d, gb_3d, uw_3d, us_3d, ub_3d, dw_3d, ds_3d, db_3d = self.gpu_pool[slot]
+            else:
+                e_ids = topk_idx[0].tolist()
+                gw_3d, gs_3d, gb_3d, uw_3d, us_3d, ub_3d, dw_3d, ds_3d, db_3d = self._gather_expert_q4_tuple(ld, e_ids)
+                slot_ids = self._arange_6
+            h_e = triton_q4_moe_gate_up_silu(
+                x[0], gw_3d, gs_3d, gb_3d, uw_3d, us_3d, ub_3d, slot_ids, out_dtype=x.dtype
+            )
+            d_out = triton_q4_moe_down(h_e, dw_3d, ds_3d, db_3d, slot_ids, out_dtype=x.dtype)
+            y_routed = (topk_w[0].unsqueeze(-1) * d_out).sum(dim=0, keepdim=True)
+        elif N_tok == 1:
             e_ids = topk_idx[0].tolist()
             gw_q, gs_q, gb_q, uw_q, us_q, ub_q, dw_q, ds_q, db_q = self._gather_expert_q4_tuple(ld, e_ids)
-            wg = self._dequant_q4(gw_q, gs_q, gb_q, out_dtype=x.dtype)  # [6, 1408, 2048]
-            wu = self._dequant_q4(uw_q, us_q, ub_q, out_dtype=x.dtype)  # [6, 1408, 2048]
-            wd = self._dequant_q4(dw_q, ds_q, db_q, out_dtype=x.dtype)  # [6, 2048, 1408]
+            wg = self._dequant_q4(gw_q, gs_q, gb_q, out_dtype=x.dtype)
+            wu = self._dequant_q4(uw_q, us_q, ub_q, out_dtype=x.dtype)
+            wd = self._dequant_q4(dw_q, ds_q, db_q, out_dtype=x.dtype)
             x_e = x[0]
             g_out = F.silu(torch.einsum("eod,d->eo", wg, x_e))
             u_out = torch.einsum("eod,d->eo", wu, x_e)
@@ -1811,9 +2069,8 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
         else:
             y_routed = torch.zeros_like(x)
             active_e = torch.unique(topk_idx).tolist()
-            # Batch-dequantize active experts in groups of 8 to keep transient VRAM small
-            for b0 in range(0, len(active_e), 8):
-                chunk_e = active_e[b0 : b0 + 8]
+            for b0 in range(0, len(active_e), self.K_ACTIVE):
+                chunk_e = active_e[b0 : b0 + self.K_ACTIVE]
                 gw_q, gs_q, gb_q, uw_q, us_q, ub_q, dw_q, ds_q, db_q = self._gather_expert_q4_tuple(ld, chunk_e)
                 wg = self._dequant_q4(gw_q, gs_q, gb_q, out_dtype=x.dtype)
                 wu = self._dequant_q4(uw_q, us_q, ub_q, out_dtype=x.dtype)
@@ -1829,7 +2086,7 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
 
         return y_routed + y_shared
 
-    def _run_layer(self, h: torch.Tensor, li: int, pos: int, kv_cache: list, allowed_mask: Optional[torch.Tensor], bypass_teacher: bool):
+    def _run_layer(self, h: torch.Tensor, li: int, pos: int, kv_cache: list, allowed_mask: Optional[torch.Tensor], bypass_teacher: bool, has_overflow: bool = False):
         ld = self.layers[li]
         B, T, D = h.shape
         hn = self._rms_norm(h, ld["in_ln"])
@@ -1866,7 +2123,7 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
             g = F.silu(self._q4_linear(hn2, ld["mlp_gate"])) * self._q4_linear(hn2, ld["mlp_up"])
             return h_attn + self._q4_linear(g, ld["mlp_down"])
 
-        y = self._run_moe_ffn(hn2.reshape(-1, D), ld, allowed_mask, bypass_teacher)
+        y = self._run_moe_ffn(hn2.reshape(-1, D), ld, allowed_mask, bypass_teacher, has_overflow=has_overflow)
         return h_attn + y.view(B, T, D)
 
     @torch.no_grad()
@@ -1893,9 +2150,17 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
         bypass_teacher = (allowed_columns is None) and (self.top_m >= self.E_ROUTED)
         swap_ms = self._ensure_cols_on_gpu(top_cols[0].tolist()) if not bypass_teacher else 0.0
         self._last_swap_ms = swap_ms
+        has_overflow = (bypass_teacher and self.max_vram_cols < self.E_ROUTED) or any(
+            int(c) not in self.col_to_slot for c in top_cols[0].tolist()
+        )
 
         for li in range(self.res_start, self.res_end):
-            h = self._run_layer(h, li, 0, kv_cache, allowed_mask=(None if bypass_teacher else col_mask), bypass_teacher=bypass_teacher)
+            h = self._run_layer(
+                h, li, 0, kv_cache,
+                allowed_mask=(None if bypass_teacher else col_mask),
+                bypass_teacher=bypass_teacher,
+                has_overflow=has_overflow,
+            )
         for li in range(self.res_end, self.N_LAYERS):
             h = self._run_layer(h, li, 0, kv_cache, allowed_mask=None, bypass_teacher=True)
 
@@ -1909,6 +2174,7 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
             "col_mask": col_mask,
             "allowed_columns": allowed_columns,
             "bypass_teacher": bypass_teacher,
+            "has_overflow": has_overflow,
             "l1_win": l1_h[:, -16:, :].clone(),
             "swaps": 0,
             "last_swap_delta": 0,
@@ -1916,7 +2182,7 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
             "just_swapped": False,
             "swap_ms": swap_ms,
             "vram_gb": vram_gb,
-            "cache_cols": len(self.gpu_cols),
+            "cache_cols": len(self.col_to_slot),
             "max_cache_cols": self.max_vram_cols,
             "dec_step": 0,
         }
@@ -1961,6 +2227,7 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
                     state["col_mask"] = new_mask
                     state["coarse_idx"] = new_cols
                     state["coarse_w"] = new_probs.gather(1, new_cols)
+                    state["has_overflow"] = any(int(c) not in self.col_to_slot for c in new_list)
                     state["swaps"] += 1
                     state["last_swap_delta"] = delta_c
                     state["swap_ms"] += sw_ms
@@ -1968,14 +2235,20 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
 
         bypass_teacher = state["bypass_teacher"]
         col_mask = state["col_mask"]
+        has_overflow = state.get("has_overflow", False)
         for li in range(self.res_start, self.res_end):
-            h = self._run_layer(h, li, pos, kv_cache, allowed_mask=(None if bypass_teacher else col_mask), bypass_teacher=bypass_teacher)
+            h = self._run_layer(
+                h, li, pos, kv_cache,
+                allowed_mask=(None if bypass_teacher else col_mask),
+                bypass_teacher=bypass_teacher,
+                has_overflow=has_overflow,
+            )
         for li in range(self.res_end, self.N_LAYERS):
             h = self._run_layer(h, li, pos, kv_cache, allowed_mask=None, bypass_teacher=True)
 
         state["pos"] = pos + 1
         state["vram_gb"] = (torch.cuda.memory_allocated(self.device) / (1024 ** 3)) if self.device.type == "cuda" else 0.0
-        state["cache_cols"] = len(self.gpu_cols)
+        state["cache_cols"] = len(self.col_to_slot)
         return self._lm_head_last(h[:, -1, :])
 
     def param_stats(self, loaded_m: Optional[int] = None) -> tuple[int, int, int]:
@@ -2316,7 +2589,8 @@ def print_banner(eng: dict, ckpt_path: Path, use_color: bool):
     total_p, res_p, act_p = eng["model"].param_stats()
     if eng.get("is_moonlight"):
         n_pin = len(getattr(eng["model"], "pinned_cols", []))
-        step_str = f"Q4 Pure Router-Only (100% frozen, {n_pin} pinned)"
+        kern = "Triton W4A16" if getattr(eng["model"], "use_triton", False) else "Eager Q4"
+        step_str = f"Q4 Pure Router-Only, {kern}, 100% frozen, {n_pin} pinned"
         mode_lbl = f"Moonlight-16B-A3B-Instruct Q4 (L{eng['model'].res_start}..{eng['model'].res_end-1} M={cfg.coarse_top_m}/{cfg.num_experts}, RAM->VRAM)"
     elif eng.get("is_granite"):
         n_pin = len(getattr(eng["model"], "pinned_cols", []))
