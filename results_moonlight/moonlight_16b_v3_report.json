@@ -1,0 +1,309 @@
+{
+  "model_id": "mlx-community/Moonlight-16B-A3B-Instruct-4-bit",
+  "version": "v3_perlayer_hybrid_shared_lora_r16",
+  "n_train_seqs": 1800,
+  "fine_steps_per_layer": 300,
+  "lora_rank": 16,
+  "lora_alpha": 32.0,
+  "teacher_val_ppl": 3.818,
+  "zeroshot_step0_m32_ppl": 3.818,
+  "m_sweep_trained": {
+    "64": {
+      "val_ppl": 3.819,
+      "gap_pct": 0.02,
+      "dom_ppl": {
+        "en_chat": 3.05,
+        "ru_chat": 4.93,
+        "code": 2.81,
+        "math": 2.06,
+        "medical": 2.77,
+        "legal": 12.81
+      }
+    },
+    "48": {
+      "val_ppl": 3.811,
+      "gap_pct": -0.18,
+      "dom_ppl": {
+        "en_chat": 3.06,
+        "ru_chat": 4.92,
+        "code": 2.79,
+        "math": 2.09,
+        "medical": 2.77,
+        "legal": 12.6
+      }
+    },
+    "32": {
+      "val_ppl": 4.171,
+      "gap_pct": 9.25,
+      "dom_ppl": {
+        "en_chat": 3.46,
+        "ru_chat": 5.25,
+        "code": 2.91,
+        "math": 2.38,
+        "medical": 2.88,
+        "legal": 14.5
+      }
+    },
+    "24": {
+      "val_ppl": 4.868,
+      "gap_pct": 27.49,
+      "dom_ppl": {
+        "en_chat": 4.46,
+        "ru_chat": 6.04,
+        "code": 3.03,
+        "math": 2.79,
+        "medical": 3.31,
+        "legal": 17.67
+      }
+    },
+    "16": {
+      "val_ppl": 6.92,
+      "gap_pct": 81.25,
+      "dom_ppl": {
+        "en_chat": 7.29,
+        "ru_chat": 7.86,
+        "code": 3.49,
+        "math": 3.92,
+        "medical": 5.29,
+        "legal": 26.49
+      }
+    }
+  },
+  "layer_logs": [
+    {
+      "layer": 2,
+      "before": 0.0381,
+      "after": 0.036,
+      "drop_pct": 5.5,
+      "accepted": true,
+      "tau": 0.9859,
+      "gain": 0.9263
+    },
+    {
+      "layer": 3,
+      "before": 0.0521,
+      "after": 0.049,
+      "drop_pct": 5.9,
+      "accepted": true,
+      "tau": 1.0015,
+      "gain": 0.919
+    },
+    {
+      "layer": 4,
+      "before": 0.0402,
+      "after": 0.0375,
+      "drop_pct": 6.8,
+      "accepted": true,
+      "tau": 0.9985,
+      "gain": 0.9247
+    },
+    {
+      "layer": 5,
+      "before": 0.0422,
+      "after": 0.0399,
+      "drop_pct": 5.5,
+      "accepted": true,
+      "tau": 0.9949,
+      "gain": 0.9136
+    },
+    {
+      "layer": 6,
+      "before": 0.0422,
+      "after": 0.0406,
+      "drop_pct": 3.7,
+      "accepted": true,
+      "tau": 0.9583,
+      "gain": 0.9242
+    },
+    {
+      "layer": 7,
+      "before": 0.0589,
+      "after": 0.055,
+      "drop_pct": 6.8,
+      "accepted": true,
+      "tau": 0.9768,
+      "gain": 0.8956
+    },
+    {
+      "layer": 8,
+      "before": 0.0484,
+      "after": 0.0462,
+      "drop_pct": 4.5,
+      "accepted": true,
+      "tau": 0.9284,
+      "gain": 0.9113
+    },
+    {
+      "layer": 9,
+      "before": 0.0477,
+      "after": 0.0459,
+      "drop_pct": 3.7,
+      "accepted": true,
+      "tau": 0.9226,
+      "gain": 0.9176
+    },
+    {
+      "layer": 10,
+      "before": 0.0513,
+      "after": 0.0488,
+      "drop_pct": 4.9,
+      "accepted": true,
+      "tau": 0.9326,
+      "gain": 0.9079
+    },
+    {
+      "layer": 11,
+      "before": 0.0497,
+      "after": 0.0481,
+      "drop_pct": 3.2,
+      "accepted": true,
+      "tau": 0.9133,
+      "gain": 0.9238
+    },
+    {
+      "layer": 12,
+      "before": 0.0525,
+      "after": 0.0502,
+      "drop_pct": 4.4,
+      "accepted": true,
+      "tau": 0.9218,
+      "gain": 0.913
+    },
+    {
+      "layer": 13,
+      "before": 0.0551,
+      "after": 0.0523,
+      "drop_pct": 5.0,
+      "accepted": true,
+      "tau": 0.9404,
+      "gain": 0.9146
+    },
+    {
+      "layer": 14,
+      "before": 0.0638,
+      "after": 0.0597,
+      "drop_pct": 6.4,
+      "accepted": true,
+      "tau": 1.0019,
+      "gain": 0.905
+    },
+    {
+      "layer": 15,
+      "before": 0.0571,
+      "after": 0.054,
+      "drop_pct": 5.4,
+      "accepted": true,
+      "tau": 0.9878,
+      "gain": 0.9231
+    },
+    {
+      "layer": 16,
+      "before": 0.0508,
+      "after": 0.049,
+      "drop_pct": 3.5,
+      "accepted": true,
+      "tau": 0.9776,
+      "gain": 0.9351
+    },
+    {
+      "layer": 17,
+      "before": 0.0443,
+      "after": 0.0422,
+      "drop_pct": 4.7,
+      "accepted": true,
+      "tau": 0.9853,
+      "gain": 0.9283
+    },
+    {
+      "layer": 18,
+      "before": 0.0515,
+      "after": 0.049,
+      "drop_pct": 4.9,
+      "accepted": true,
+      "tau": 0.9902,
+      "gain": 0.9289
+    },
+    {
+      "layer": 19,
+      "before": 0.0612,
+      "after": 0.0577,
+      "drop_pct": 5.7,
+      "accepted": true,
+      "tau": 1.007,
+      "gain": 0.9255
+    },
+    {
+      "layer": 20,
+      "before": 0.0513,
+      "after": 0.0487,
+      "drop_pct": 5.2,
+      "accepted": true,
+      "tau": 1.0043,
+      "gain": 0.9277
+    },
+    {
+      "layer": 21,
+      "before": 0.0658,
+      "after": 0.0622,
+      "drop_pct": 5.5,
+      "accepted": true,
+      "tau": 0.9836,
+      "gain": 0.9235
+    },
+    {
+      "layer": 22,
+      "before": 0.0672,
+      "after": 0.0637,
+      "drop_pct": 5.3,
+      "accepted": true,
+      "tau": 0.9967,
+      "gain": 0.9239
+    },
+    {
+      "layer": 23,
+      "before": 0.0367,
+      "after": 0.0349,
+      "drop_pct": 4.7,
+      "accepted": true,
+      "tau": 0.9959,
+      "gain": 0.9369
+    },
+    {
+      "layer": 24,
+      "before": 0.0403,
+      "after": 0.0391,
+      "drop_pct": 3.0,
+      "accepted": true,
+      "tau": 1.0038,
+      "gain": 0.9387
+    },
+    {
+      "layer": 25,
+      "before": 0.0343,
+      "after": 0.0325,
+      "drop_pct": 5.2,
+      "accepted": true,
+      "tau": 0.9981,
+      "gain": 0.9382
+    }
+  ],
+  "live_fact_check": {
+    "v3_m32": {
+      "The capital of France is": " Paris. The capital of Germany is Berlin. The capital of Italy is Rome. The capital",
+      "The chemical symbol for gold is": " Au. The chemical symbol for silver is Ag. The chemical symbol for platinum is Pt.",
+      "Столица России — это город": " Москва. В Москве существует множество музеев, музе",
+      "def binary_search(arr, target):\n    left, right = 0, len(arr) - 1\n    while left <= right:\n": "        mid = (left + right) // 2\\n        if arr[mid] ==",
+      "Question: What is 15 + 27?\nAnswer:": " 15 + 27 = 42\\n\\nQuestion: What is 15 + 28"
+    },
+    "v3_m24": {
+      "The capital of France is": " Paris. The capital of Germany is Berlin. The capital of Italy is Rome. The capital",
+      "The chemical symbol for gold is": " Au. The chemical symbol for silver is Ag. The chemical symbol for mercury is Hg",
+      "Столица России — это город": " Москва. В Москве находится Западная и Северная столи",
+      "def binary_search(arr, target):\n    left, right = 0, len(arr) - 1\n    while left <= right:\n": "        mid = (left + right) // 2\\n        if arr[mid] ==",
+      "Question: What is 15 + 27?\nAnswer:": " 15 + 27 = 42\\n\\nStep 2: Subtract 9 from "
+    }
+  },
+  "delta_ckpt_mb": 39.85,
+  "peak_vram_gb": 2.85,
+  "elapsed_sec": 1021.2
+}

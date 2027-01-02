@@ -1732,7 +1732,9 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
         self.res_end = int(delta_ckpt.get("resident_end", 26))
         self.n_routed_layers = self.res_end - self.res_start
         self.is_v3 = True
-        self.is_perlayer = bool(delta_ckpt.get("moonlight_perlayer_v2", False))
+        self.is_perlayer = bool(delta_ckpt.get("moonlight_perlayer_v2", False) or delta_ckpt.get("moonlight_perlayer_v3", False))
+        self.has_shared_lora = bool(delta_ckpt.get("moonlight_perlayer_v3", False) and delta_ckpt.get("shared_lora_l2_25") is not None)
+        self.lora_scale_base = float(delta_ckpt.get("lora_alpha", 32.0)) / float(delta_ckpt.get("lora_rank", 16.0)) if self.has_shared_lora else 0.0
         self.winner_router = delta_ckpt.get("winner_router", "global") if self.is_perlayer else "global"
         self.use_triton = bool(_HAS_TRITON and device.type == "cuda")
 
@@ -1906,6 +1908,12 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
         self.switch_head: Optional[_MoonlightSwitchGateHead] = None
         self.switch_enabled = False
         self.switch_threshold = 0.50
+
+        self.shared_lora: list[Optional[dict[str, torch.Tensor]]] = [None] * self.n_routed_layers
+        if self.has_shared_lora:
+            for s_idx, lp_sd in enumerate(delta_ckpt["shared_lora_l2_25"]):
+                if lp_sd is not None:
+                    self.shared_lora[s_idx] = {k: v.to(device=device, dtype=model_dtype).contiguous() for k, v in lp_sd.items()}
 
         if self.is_perlayer:
             self.oneshot_router = _OneShotL1PerLayerRouter(self.D_MODEL, self.n_routed_layers, self.E_ROUTED, hidden=512).to(device)
@@ -2149,11 +2157,21 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
     ):
         # x: [BT, D]
         N_tok, D = x.shape
-        sh = F.silu(self._q4_linear(x, ld["sh_gate"])) * self._q4_linear(x, ld["sh_up"])
-        y_shared = self._q4_linear(sh, ld["sh_down"])
-
         slot = ld["slot"]
         use_teacher = (slot is None) or bypass_teacher
+        lp = (None if (use_teacher or not self.has_shared_lora) else self.shared_lora[slot])
+        l_scale = 0.0 if (lp is None) else max(0.0, (self.E_ROUTED - float(self.top_m)) / 32.0) * self.lora_scale_base
+
+        sh_g = self._q4_linear(x, ld["sh_gate"])
+        sh_u = self._q4_linear(x, ld["sh_up"])
+        if lp is not None and l_scale > 0.0:
+            sh_g = sh_g + l_scale * F.linear(F.linear(x, lp["Ag"]), lp["Bg"])
+            sh_u = sh_u + l_scale * F.linear(F.linear(x, lp["Au"]), lp["Bu"])
+        sh = F.silu(sh_g) * sh_u
+        y_shared = self._q4_linear(sh, ld["sh_down"])
+        if lp is not None and l_scale > 0.0:
+            y_shared = y_shared + l_scale * F.linear(F.linear(sh, lp["Ad"]), lp["Bd"])
+
         gw = ld["orig_gate_w"] if (slot is not None and use_teacher) else ld["gate_w"]
         tau = 1.0 if use_teacher else ld["tau"]
         gain = 1.0 if use_teacher else ld["gain"]
@@ -2564,7 +2582,7 @@ def load_engine(ckpt_path: Path, tokenizer_path: Optional[str], device_arg: str,
     raw = torch.load(ckpt_path, map_location="cpu", weights_only=False)
 
     is_moonlight = False
-    if isinstance(raw, dict) and (raw.get("moonlight_retrofit_v1") or raw.get("moonlight_perlayer_v2")):
+    if isinstance(raw, dict) and (raw.get("moonlight_retrofit_v1") or raw.get("moonlight_perlayer_v2") or raw.get("moonlight_perlayer_v3")):
         model = Moonlight16BDoubleRouterInferenceAdapter(raw, device, model_dtype)
         cfg = model.cfg
         step = raw.get("steps", None)
@@ -2871,7 +2889,9 @@ def print_banner(eng: dict, ckpt_path: Path, use_color: bool):
     if eng.get("is_moonlight"):
         n_pin = len(getattr(eng["model"], "pinned_cols", []))
         kern = "Triton W4A16" if getattr(eng["model"], "use_triton", False) else "Eager Q4"
-        if getattr(eng["model"], "is_perlayer", False):
+        if getattr(eng["model"], "has_shared_lora", False):
+            step_str = f"v3 Per-Layer HYBRID + Shared-LoRA r=16, {kern}, 100% frozen routed, {n_pin} pinned/L"
+        elif getattr(eng["model"], "is_perlayer", False):
             w_tag = getattr(eng["model"], "winner_router", "hybrid").upper()
             step_str = f"v2 Per-Layer {w_tag}, {kern}, 100% frozen, {n_pin} pinned/L"
         else:
