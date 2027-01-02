@@ -1645,6 +1645,56 @@ def triton_q4_moe_down(
     return out
 
 
+class _OneShotL1PerLayerRouter(nn.Module):
+    """Inference copy of OneShotL1PerLayerRouter from retrofit_moonlight_perlayer.py."""
+
+    def __init__(self, d_model: int = 2048, n_layers: int = 24, num_experts: int = 64, hidden: int = 512):
+        super().__init__()
+        self.n_layers = n_layers
+        self.num_experts = num_experts
+        self.net = nn.Sequential(
+            nn.LayerNorm(3 * d_model),
+            nn.Dropout(0.10),
+            nn.Linear(3 * d_model, hidden),
+            nn.GELU(),
+            nn.Dropout(0.10),
+            nn.Linear(hidden, hidden),
+            nn.GELU(),
+            nn.Linear(hidden, n_layers * num_experts),
+        )
+
+    @torch.no_grad()
+    def forward(self, pooled_l1: torch.Tensor) -> torch.Tensor:
+        return self.net(pooled_l1.float()).view(-1, self.n_layers, self.num_experts)
+
+
+class _LayerLocalHybridHead(nn.Module):
+    """Inference copy of LayerLocalHybridHead from retrofit_moonlight_perlayer.py."""
+
+    def __init__(self, d_model: int = 2048, bottleneck: int = 128, num_experts: int = 64):
+        super().__init__()
+        self.d_model = d_model
+        self.down = nn.Linear(d_model, bottleneck)
+        self.head = nn.Sequential(
+            nn.LayerNorm(3 * bottleneck),
+            nn.GELU(),
+            nn.Dropout(0.15),
+            nn.Linear(3 * bottleneck, num_experts),
+        )
+        self.alpha_log = nn.Parameter(torch.tensor(1.0))
+        self.beta_lin = nn.Parameter(torch.tensor(4.0))
+        self.prior_bias = nn.Parameter(torch.zeros(num_experts))
+
+    @torch.no_grad()
+    def forward(self, pooled_hn2: torch.Tensor, pref_hist: torch.Tensor) -> torch.Tensor:
+        x = pooled_hn2.float()
+        xm, xx, xl = torch.split(x, self.d_model, dim=-1)
+        z = torch.cat([self.down(xm), self.down(xx), self.down(xl)], dim=-1)
+        p_norm = pref_hist.float()
+        p_norm = p_norm / p_norm.sum(dim=-1, keepdim=True).clamp(min=1e-8)
+        return self.head(z) + self.alpha_log * torch.log(p_norm + 1e-4) + self.beta_lin * p_norm + self.prior_bias
+
+
 class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
     """
     Packed MLX-Q4 Moonlight-16B-A3B-Instruct + Pure Router-Only DoubleRouter delta.
@@ -1682,6 +1732,8 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
         self.res_end = int(delta_ckpt.get("resident_end", 26))
         self.n_routed_layers = self.res_end - self.res_start
         self.is_v3 = True
+        self.is_perlayer = bool(delta_ckpt.get("moonlight_perlayer_v2", False))
+        self.winner_router = delta_ckpt.get("winner_router", "global") if self.is_perlayer else "global"
         self.use_triton = bool(_HAS_TRITON and device.type == "cuda")
 
         self.cfg = ScaleConfig(
@@ -1757,8 +1809,11 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
         self.cfg.vocab_size = self.VOCAB_SIZE
 
         # Load layers: Resident core on GPU, L2..L25 expert columns in Host RAM
-        perms = delta_ckpt["perms"]
+        perms = delta_ckpt.get("perms")
         layer_deltas = delta_ckpt["layers_l2_25"]
+        self.pinned_ids_perlayer: Optional[list[list[int]]] = delta_ckpt.get("pinned_ids") if self.is_perlayer else None
+        self.m_alloc_avg32: Optional[list[int]] = delta_ckpt.get("m_alloc_avg32") if self.is_perlayer else None
+        self.use_nonuniform_default = bool(delta_ckpt.get("use_nonuniform_default", False)) if self.is_perlayer else False
         self.layers = []
         self.ram_cols: list[list[Optional[tuple]]] = [[None] * self.n_routed_layers for _ in range(self.E_ROUTED)]
 
@@ -1786,9 +1841,14 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
 
                 if self.res_start <= li < self.res_end:
                     slot = li - self.res_start
-                    perm = torch.tensor(perms[slot], dtype=torch.long)
-                    orig_gw = gw_f[perm]
-                    gb_p = gb_f[perm]
+                    if perms is not None:
+                        perm = torch.tensor(perms[slot], dtype=torch.long)
+                        orig_gw = gw_f[perm]
+                        gb_p = gb_f[perm]
+                    else:
+                        perm = None
+                        orig_gw = gw_f
+                        gb_p = gb_f
                     dl = layer_deltas[slot]
                     trained_gw = orig_gw + dl["router_delta"].float()
                     ld["orig_gate_w"] = orig_gw.to(device)
@@ -1798,16 +1858,24 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
                     ld["gain"] = float(dl["out_gain"])
                     ld["slot"] = slot
 
-                    # Store all 64 pre-permuted packed Q4 experts in Host RAM (column-major, int32 view for Triton)
-                    eg_w = get_t(f"{p}.mlp.switch_mlp.gate_proj.weight")[perm].view(torch.int32).contiguous()
-                    eg_s = get_t(f"{p}.mlp.switch_mlp.gate_proj.scales")[perm].contiguous()
-                    eg_b = get_t(f"{p}.mlp.switch_mlp.gate_proj.biases")[perm].contiguous()
-                    eu_w = get_t(f"{p}.mlp.switch_mlp.up_proj.weight")[perm].view(torch.int32).contiguous()
-                    eu_s = get_t(f"{p}.mlp.switch_mlp.up_proj.scales")[perm].contiguous()
-                    eu_b = get_t(f"{p}.mlp.switch_mlp.up_proj.biases")[perm].contiguous()
-                    ed_w = get_t(f"{p}.mlp.switch_mlp.down_proj.weight")[perm].view(torch.int32).contiguous()
-                    ed_s = get_t(f"{p}.mlp.switch_mlp.down_proj.scales")[perm].contiguous()
-                    ed_b = get_t(f"{p}.mlp.switch_mlp.down_proj.biases")[perm].contiguous()
+                    # Store all 64 packed Q4 experts in Host RAM (column-major, int32 view for Triton)
+                    def _load_sw(key_suffix: str, as_i32: bool):
+                        t = get_t(f"{p}.mlp.switch_mlp.{key_suffix}")
+                        if perm is not None:
+                            t = t[perm]
+                        if as_i32:
+                            t = t.view(torch.int32)
+                        return t.contiguous()
+
+                    eg_w = _load_sw("gate_proj.weight", True)
+                    eg_s = _load_sw("gate_proj.scales", False)
+                    eg_b = _load_sw("gate_proj.biases", False)
+                    eu_w = _load_sw("up_proj.weight", True)
+                    eu_s = _load_sw("up_proj.scales", False)
+                    eu_b = _load_sw("up_proj.biases", False)
+                    ed_w = _load_sw("down_proj.weight", True)
+                    ed_s = _load_sw("down_proj.scales", False)
+                    ed_b = _load_sw("down_proj.biases", False)
                     for c in range(self.E_ROUTED):
                         self.ram_cols[c][slot] = (
                             eg_w[c].clone(), eg_s[c].clone(), eg_b[c].clone(),
@@ -1832,22 +1900,44 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
         gc.collect()
 
         # CoarseRouter & SwitchGateHead on GPU
-        self.coarse_router = _MoonlightCoarseRouter(self.D_MODEL, self.E_ROUTED, n_pinned=self.n_pinned).to(device)
-        self.coarse_router.load_state_dict(
-            {k: (v.float() if v.is_floating_point() else v) for k, v in delta_ckpt["coarse_router"].items()},
-            strict=True,
-        )
-        self.coarse_router.eval()
-
+        self.oneshot_router: Optional[_OneShotL1PerLayerRouter] = None
+        self.hybrid_routers: Optional[list[_LayerLocalHybridHead]] = None
+        self.coarse_router = None
         self.switch_head: Optional[_MoonlightSwitchGateHead] = None
         self.switch_enabled = False
         self.switch_threshold = 0.50
-        if "switch_head" in delta_ckpt and delta_ckpt["switch_head"] is not None:
-            k_dyn = 32 - self.n_pinned
-            self.switch_head = _MoonlightSwitchGateHead(self.D_MODEL, k_dyn=k_dyn).to(device)
-            self.switch_head.load_state_dict(delta_ckpt["switch_head"], strict=True)
-            self.switch_head.eval()
-            self.switch_enabled = True
+
+        if self.is_perlayer:
+            self.oneshot_router = _OneShotL1PerLayerRouter(self.D_MODEL, self.n_routed_layers, self.E_ROUTED, hidden=512).to(device)
+            self.oneshot_router.load_state_dict(
+                {k: (v.float() if v.is_floating_point() else v) for k, v in delta_ckpt["oneshot_router"].items()},
+                strict=True,
+            )
+            self.oneshot_router.eval()
+            if self.winner_router == "hybrid" and delta_ckpt.get("hybrid_routers") is not None:
+                self.hybrid_routers = []
+                for sd in delta_ckpt["hybrid_routers"]:
+                    hr = _LayerLocalHybridHead(self.D_MODEL, bottleneck=128, num_experts=self.E_ROUTED).to(device)
+                    hr.load_state_dict(
+                        {k: (v.float() if v.is_floating_point() else v) for k, v in sd.items()},
+                        strict=True,
+                    )
+                    hr.eval()
+                    self.hybrid_routers.append(hr)
+            self.coarse_router = self.oneshot_router
+        else:
+            self.coarse_router = _MoonlightCoarseRouter(self.D_MODEL, self.E_ROUTED, n_pinned=self.n_pinned).to(device)
+            self.coarse_router.load_state_dict(
+                {k: (v.float() if v.is_floating_point() else v) for k, v in delta_ckpt["coarse_router"].items()},
+                strict=True,
+            )
+            self.coarse_router.eval()
+            if "switch_head" in delta_ckpt and delta_ckpt["switch_head"] is not None:
+                k_dyn = 32 - self.n_pinned
+                self.switch_head = _MoonlightSwitchGateHead(self.D_MODEL, k_dyn=k_dyn).to(device)
+                self.switch_head.load_state_dict(delta_ckpt["switch_head"], strict=True)
+                self.switch_head.eval()
+                self.switch_enabled = True
 
         # Fixed Contiguous GPU Column Pool (zero fragmentation, zero torch.stack on decode!)
         if device.type == "cuda":
@@ -1873,10 +1963,55 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
         self.col_to_slot: dict[int, int] = {}
         self.slot_to_col: list[Optional[int]] = [None] * self.max_vram_cols
         self.col_to_slot_gpu = torch.full((self.E_ROUTED,), -1, dtype=torch.int32, device=device)
+
+        # Per-layer pool slot maps for moonlight_perlayer_v2
+        self.layer_e_to_slot: list[dict[int, int]] = [{} for _ in range(self.n_routed_layers)]
+        self.layer_slot_to_e: list[list[Optional[int]]] = [[None] * self.max_vram_cols for _ in range(self.n_routed_layers)]
+        self.layer_e_to_slot_gpu = torch.full((self.n_routed_layers, self.E_ROUTED), -1, dtype=torch.int32, device=device)
         self._last_swap_ms = 0.0
-        # Pre-warm pinned columns onto GPU pool
-        if self.pinned_cols:
+        # Pre-warm pinned columns/experts onto GPU pool
+        if self.is_perlayer and self.pinned_ids_perlayer:
+            for l_slot in range(self.n_routed_layers):
+                self._ensure_layer_experts_on_gpu(l_slot, self.pinned_ids_perlayer[l_slot])
+        elif self.pinned_cols:
             self._ensure_cols_on_gpu(self.pinned_cols)
+
+    def _ensure_layer_experts_on_gpu(self, l_slot: int, e_ids: list[int]) -> float:
+        want = [int(e) for e in e_ids]
+        want_set = set(want)
+        m_map = self.layer_e_to_slot[l_slot]
+        s_list = self.layer_slot_to_e[l_slot]
+        pins = set(self.pinned_ids_perlayer[l_slot]) if self.pinned_ids_perlayer else set()
+        to_load = [e for e in want if e not in m_map]
+        if not to_load:
+            return 0.0
+        free_slots = [s for s, e in enumerate(s_list) if e is None]
+        if len(free_slots) < len(to_load):
+            need_evict = len(to_load) - len(free_slots)
+            drop_cand = [e for e in m_map.keys() if e not in want_set]
+            drop_cand.sort(key=lambda e: (e in pins, e))
+            for e in drop_cand[:need_evict]:
+                ps = m_map.pop(e)
+                s_list[ps] = None
+                free_slots.append(ps)
+        actual_load = to_load[: len(free_slots)]
+        if not actual_load:
+            return 0.0
+        t0 = time.perf_counter()
+        dst_tup = self.gpu_pool[l_slot]
+        for e, ps in zip(actual_load, free_slots):
+            src_tup = self.ram_cols[e][l_slot]
+            for j in range(9):
+                dst_tup[j][ps].copy_(src_tup[j], non_blocking=True)
+            m_map[e] = ps
+            s_list[ps] = e
+        lut = [-1] * self.E_ROUTED
+        for e, ps in m_map.items():
+            lut[e] = ps
+        self.layer_e_to_slot_gpu[l_slot].copy_(torch.tensor(lut, dtype=torch.int32, device=self.device))
+        if self.device.type == "cuda":
+            torch.cuda.synchronize()
+        return (time.perf_counter() - t0) * 1000.0
 
     @property
     def gpu_cols(self) -> dict[int, int]:
@@ -1991,9 +2126,10 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
                 ld["ed"][0][it], ld["ed"][1][it], ld["ed"][2][it],
             )
         pool_tup = self.gpu_pool[slot]
+        m_map = self.layer_e_to_slot[slot] if self.is_perlayer else self.col_to_slot
         sc = self._scratch_6
         for k_i, e in enumerate(e_ids):
-            ps = self.col_to_slot.get(e)
+            ps = m_map.get(e)
             if ps is not None:
                 for j in range(9):
                     sc[j][k_i].copy_(pool_tup[j][ps], non_blocking=True)
@@ -2043,7 +2179,8 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
                 uw_3d, us_3d, ub_3d = ld["eu"]
                 dw_3d, ds_3d, db_3d = ld["ed"]
             elif not has_overflow:
-                slot_ids = self.col_to_slot_gpu[topk_idx[0]]
+                lut_row = self.layer_e_to_slot_gpu[slot] if self.is_perlayer else self.col_to_slot_gpu
+                slot_ids = lut_row[topk_idx[0]]
                 gw_3d, gs_3d, gb_3d, uw_3d, us_3d, ub_3d, dw_3d, ds_3d, db_3d = self.gpu_pool[slot]
             else:
                 e_ids = topk_idx[0].tolist()
@@ -2132,10 +2269,142 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
         kv_tmp = [None] * self.res_start
         for li in range(self.res_start):
             h = self._run_layer(h, li, 0, kv_tmp, allowed_mask=None, bypass_teacher=True)
+        if self.is_perlayer:
+            B, T, _ = h.shape
+            pos = torch.arange(T, device=h.device).unsqueeze(0)
+            mask = pos < prefix_lens.unsqueeze(1)
+            mf = mask.unsqueeze(-1).to(h.dtype)
+            mean_h = (h * mf).sum(dim=1) / prefix_lens.clamp(min=1).unsqueeze(1).to(h.dtype)
+            max_h = h.masked_fill(~mask.unsqueeze(-1), -1e4).max(dim=1).values
+            last_h = h[torch.arange(B, device=h.device), (prefix_lens - 1).clamp(min=0, max=T - 1)]
+            pooled = torch.cat([mean_h, max_h, last_h], dim=-1)
+            sc_nl = self.oneshot_router(pooled)  # [B, 24, 64]
+            probs = torch.sigmoid(sc_nl).mean(dim=1)  # [B, 64]
+            top_cols = probs.topk(min(self.top_m, self.E_ROUTED), dim=-1).indices
+            top_probs = probs.gather(1, top_cols)
+            col_mask = torch.zeros((B, self.E_ROUTED), dtype=torch.bool, device=h.device).scatter_(1, top_cols, True)
+            return top_cols, top_probs, col_mask, probs
         return self.coarse_router.route(h, prefix_lens, top_m=self.top_m)
 
     @torch.no_grad()
+    def _prefill_perlayer(self, idx: torch.Tensor, allowed_columns: Optional[torch.Tensor] = None):
+        h = self._embed(idx)
+        kv_cache = [None] * self.N_LAYERS
+        for li in range(self.res_start):
+            h = self._run_layer(h, li, 0, kv_cache, allowed_mask=None, bypass_teacher=True)
+
+        l1_h = h
+        B, T, D = l1_h.shape
+        bypass_teacher = (allowed_columns is None) and (self.top_m >= self.E_ROUTED)
+        pooled_l1 = torch.cat([l1_h.mean(dim=1), l1_h.max(dim=1).values, l1_h[:, -1, :]], dim=-1)
+        sc_os = self.oneshot_router(pooled_l1)  # [B, 24, 64]
+        hud_probs = torch.sigmoid(sc_os).mean(dim=1)
+        if allowed_columns is not None:
+            am = allowed_columns.to(device=self.device, dtype=torch.bool)
+            if am.dim() == 1:
+                am = am.unsqueeze(0).expand(B, -1)
+            k_hud = min(int(am[0].sum().item()), self.E_ROUTED)
+            hud_cols = hud_probs.masked_fill(~am, -1e9).topk(k_hud, dim=-1).indices
+        else:
+            hud_cols = hud_probs.topk(min(self.top_m, self.E_ROUTED), dim=-1).indices
+        hud_w = hud_probs.gather(1, hud_cols)
+
+        swap_ms = 0.0
+        layer_masks: list[Optional[torch.Tensor]] = [None] * self.n_routed_layers
+        layer_overflow: list[bool] = [False] * self.n_routed_layers
+
+        for li in range(self.res_start, self.res_end):
+            slot = li - self.res_start
+            ld = self.layers[li]
+            # MLA Attention + residual + post_ln (same as _run_layer)
+            hn = self._rms_norm(h, ld["in_ln"])
+            q = self._q4_linear(hn, ld["q_proj"]).view(B, T, self.N_HEADS, self.Q_HEAD_DIM).transpose(1, 2)
+            q_nope, q_pe = torch.split(q, [self.QK_NOPE_DIM, self.QK_ROPE_DIM], dim=-1)
+            ckv = self._q4_linear(hn, ld["kv_a_proj"])
+            compressed_kv, k_pe = torch.split(ckv, [self.KV_LORA_RANK, self.QK_ROPE_DIM], dim=-1)
+            k_pe = k_pe.view(B, T, 1, self.QK_ROPE_DIM).transpose(1, 2)
+            kv_norm = self._rms_norm(compressed_kv, ld["kv_a_ln"])
+            kv = self._q4_linear(kv_norm, ld["kv_b_proj"]).view(B, T, self.N_HEADS, self.QK_NOPE_DIM + self.V_HEAD_DIM).transpose(1, 2)
+            k_nope, v_states = torch.split(kv, [self.QK_NOPE_DIM, self.V_HEAD_DIM], dim=-1)
+            q_pe, k_pe = self._apply_rope(q_pe, k_pe, 0)
+            k_all = torch.cat([k_nope, k_pe.expand(B, self.N_HEADS, T, self.QK_ROPE_DIM)], dim=-1)
+            q_full = torch.cat([q_nope, q_pe], dim=-1)
+            kv_cache[li] = (k_all, v_states)
+            attn_out = F.scaled_dot_product_attention(q_full, k_all, v_states, is_causal=(T > 1), scale=(self.Q_HEAD_DIM ** -0.5))
+            attn_out = attn_out.transpose(1, 2).contiguous().view(B, T, self.N_HEADS * self.V_HEAD_DIM)
+            h_attn = h + self._q4_linear(attn_out, ld["o_proj"])
+            hn2 = self._rms_norm(h_attn, ld["post_ln"])
+
+            if bypass_teacher:
+                layer_masks[slot] = None
+                layer_overflow[slot] = (self.max_vram_cols < self.E_ROUTED)
+            else:
+                if self.winner_router == "hybrid" and self.hybrid_routers is not None:
+                    pl_hn = torch.cat([hn2.mean(dim=1), hn2.max(dim=1).values, hn2[:, -1, :]], dim=-1)
+                    ph = F.linear(hn2.float().reshape(-1, D), ld["orig_gate_w"]).sigmoid().mean(dim=0, keepdim=True)
+                    sc_l = self.hybrid_routers[slot](pl_hn, ph)  # [1, 64]
+                else:
+                    sc_l = sc_os[:, slot, :]
+
+                mk = torch.zeros((B, self.E_ROUTED), dtype=torch.bool, device=self.device)
+                if allowed_columns is not None:
+                    am = allowed_columns.to(device=self.device, dtype=torch.bool)
+                    if am.dim() == 1:
+                        am = am.unsqueeze(0).expand(B, -1)
+                    mk.copy_(am)
+                    chosen = torch.where(am[0])[0].tolist()
+                else:
+                    m_val = int(self.top_m)
+                    pins = self.pinned_ids_perlayer[slot] if (self.pinned_ids_perlayer and m_val >= len(self.pinned_ids_perlayer[slot])) else []
+                    sc_cp = sc_l.clone()
+                    if pins:
+                        mk[:, pins] = True
+                        sc_cp[:, pins] = -1e9
+                    k_dyn = max(0, m_val - len(pins))
+                    if k_dyn > 0:
+                        mk.scatter_(1, sc_cp.topk(k_dyn, dim=-1).indices, True)
+                    chosen = torch.where(mk[0])[0].tolist()
+
+                swap_ms += self._ensure_layer_experts_on_gpu(slot, chosen)
+                layer_masks[slot] = mk
+                layer_overflow[slot] = any(int(e) not in self.layer_e_to_slot[slot] for e in chosen)
+
+            y = self._run_moe_ffn(hn2.reshape(-1, D), ld, layer_masks[slot], bypass_teacher, has_overflow=layer_overflow[slot])
+            h = h_attn + y.view(B, T, D)
+
+        for li in range(self.res_end, self.N_LAYERS):
+            h = self._run_layer(h, li, 0, kv_cache, allowed_mask=None, bypass_teacher=True)
+
+        logits_last = self._lm_head_last(h[:, -1, :])
+        vram_gb = (torch.cuda.memory_allocated(self.device) / (1024 ** 3)) if self.device.type == "cuda" else 0.0
+        state = {
+            "kv": kv_cache,
+            "pos": T,
+            "coarse_idx": hud_cols,
+            "coarse_w": hud_w,
+            "col_mask": None,
+            "layer_masks": layer_masks,
+            "layer_overflow": layer_overflow,
+            "allowed_columns": allowed_columns,
+            "bypass_teacher": bypass_teacher,
+            "has_overflow": any(layer_overflow),
+            "l1_win": l1_h[:, -16:, :].clone(),
+            "swaps": 0,
+            "last_swap_delta": 0,
+            "last_gate_p": 0.0,
+            "just_swapped": False,
+            "swap_ms": swap_ms,
+            "vram_gb": vram_gb,
+            "cache_cols": len(self.layer_e_to_slot[0]),
+            "max_cache_cols": self.max_vram_cols,
+            "dec_step": 0,
+        }
+        return logits_last, state
+
+    @torch.no_grad()
     def prefill(self, idx: torch.Tensor, allowed_columns: Optional[torch.Tensor] = None):
+        if self.is_perlayer:
+            return self._prefill_perlayer(idx, allowed_columns=allowed_columns)
         h = self._embed(idx)
         kv_cache = [None] * self.N_LAYERS
         for li in range(self.res_start):
@@ -2235,20 +2504,32 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
 
         bypass_teacher = state["bypass_teacher"]
         col_mask = state["col_mask"]
-        has_overflow = state.get("has_overflow", False)
-        for li in range(self.res_start, self.res_end):
-            h = self._run_layer(
-                h, li, pos, kv_cache,
-                allowed_mask=(None if bypass_teacher else col_mask),
-                bypass_teacher=bypass_teacher,
-                has_overflow=has_overflow,
-            )
+        if self.is_perlayer:
+            l_masks = state["layer_masks"]
+            l_ovf = state["layer_overflow"]
+            for li in range(self.res_start, self.res_end):
+                slot = li - self.res_start
+                h = self._run_layer(
+                    h, li, pos, kv_cache,
+                    allowed_mask=(None if bypass_teacher else l_masks[slot]),
+                    bypass_teacher=bypass_teacher,
+                    has_overflow=l_ovf[slot],
+                )
+        else:
+            has_overflow = state.get("has_overflow", False)
+            for li in range(self.res_start, self.res_end):
+                h = self._run_layer(
+                    h, li, pos, kv_cache,
+                    allowed_mask=(None if bypass_teacher else col_mask),
+                    bypass_teacher=bypass_teacher,
+                    has_overflow=has_overflow,
+                )
         for li in range(self.res_end, self.N_LAYERS):
             h = self._run_layer(h, li, pos, kv_cache, allowed_mask=None, bypass_teacher=True)
 
         state["pos"] = pos + 1
         state["vram_gb"] = (torch.cuda.memory_allocated(self.device) / (1024 ** 3)) if self.device.type == "cuda" else 0.0
-        state["cache_cols"] = len(self.col_to_slot)
+        state["cache_cols"] = len(self.layer_e_to_slot[0]) if self.is_perlayer else len(self.col_to_slot)
         return self._lm_head_last(h[:, -1, :])
 
     def param_stats(self, loaded_m: Optional[int] = None) -> tuple[int, int, int]:
@@ -2283,7 +2564,7 @@ def load_engine(ckpt_path: Path, tokenizer_path: Optional[str], device_arg: str,
     raw = torch.load(ckpt_path, map_location="cpu", weights_only=False)
 
     is_moonlight = False
-    if isinstance(raw, dict) and raw.get("moonlight_retrofit_v1"):
+    if isinstance(raw, dict) and (raw.get("moonlight_retrofit_v1") or raw.get("moonlight_perlayer_v2")):
         model = Moonlight16BDoubleRouterInferenceAdapter(raw, device, model_dtype)
         cfg = model.cfg
         step = raw.get("steps", None)
@@ -2590,7 +2871,11 @@ def print_banner(eng: dict, ckpt_path: Path, use_color: bool):
     if eng.get("is_moonlight"):
         n_pin = len(getattr(eng["model"], "pinned_cols", []))
         kern = "Triton W4A16" if getattr(eng["model"], "use_triton", False) else "Eager Q4"
-        step_str = f"Q4 Pure Router-Only, {kern}, 100% frozen, {n_pin} pinned"
+        if getattr(eng["model"], "is_perlayer", False):
+            w_tag = getattr(eng["model"], "winner_router", "hybrid").upper()
+            step_str = f"v2 Per-Layer {w_tag}, {kern}, 100% frozen, {n_pin} pinned/L"
+        else:
+            step_str = f"Q4 Pure Router-Only, {kern}, 100% frozen, {n_pin} pinned"
         mode_lbl = f"Moonlight-16B-A3B-Instruct Q4 (L{eng['model'].res_start}..{eng['model'].res_end-1} M={cfg.coarse_top_m}/{cfg.num_experts}, RAM->VRAM)"
     elif eng.get("is_granite"):
         n_pin = len(getattr(eng["model"], "pinned_cols", []))

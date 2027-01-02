@@ -6,7 +6,7 @@
 
 ### Key Highlights
 - **270M / 2.50B-Token Scale-Up (6 domains):** Reached **Val PPL `15.41`** (`32/32` alive, `purity = 0.679`) with **lossless −75% domain pruning (`−0.09%` avg PPL Δ)** vs **`+33.8%` to `+155.9%`** anti-pruning degradation (`results_2.5b/`).
-- **Token-MoE → DoubleRouter Retrofit & Real Open-Weights MoE Stress-Tests (`1.3B` & `16B`):** Unsupervised **Hungarian Vertical Alignment** (`0` steps, `ΔPPL = 0.000`) + **Self-Distillation** converts our 50M `Token-MoE` into a `DoubleRouter (M=8/32)` with only **`+4.5%` PPL gap under strict `PURE-KL (0% CE)`** (`retrofit_moe.py`). On **`ibm-granite/granite-3.1-1b-a400m-base`** (10T tokens, no shared expert), **v3 Pure Router-Only (`100%` frozen experts, `6.02 MB` delta)** reaches **`M=24: 4.23 (+20.0%)`**, **`M=16: 5.87 (+66.7%)`**, and **`M=32: 3.52 (0.0% forgetting)`** (`retrofit_granite_v3.py`, `results_real_moe_v3/`). Scaling to **`Moonlight-16B-A3B-Instruct` Q4** (`16B` total / `3B` active, **2 native shared experts**, MLA) via fused `F.grouped_mm` Pure Router-Only retrofit (**`15.8 MB` delta, `2.72 GB` training VRAM, `19.1 min`** on RTX 4060!) slashes the gap to **`M=48/64: 3.911 (+2.4%)`**, **`M=32/64: 4.640 (+21.5%)`**, and **`M=64/64: 3.818 (+0.0%)`**, nails **5/5 live factual prompts**, closes **84% of the gap to Oracle** via `SwitchGateHead`, and runs **live in `infer.py` at `25.8 tok/s` pure decode (`8.83×` Triton W4A16 speedup over `2.92 tok/s` eager Q4) inside `5.27 GB` VRAM** on an 8 GB RTX 4060 with real `RAM → VRAM` vertical-column swapping (`retrofit_moonlight_audit.py`, `retrofit_moonlight_router.py`, `benchmark_moonlight_speed.py`, `results_moonlight/`).
+- **Token-MoE → DoubleRouter Retrofit & Real Open-Weights MoE Stress-Tests (`1.3B` & `16B`):** Unsupervised **Hungarian Vertical Alignment** (`0` steps, `ΔPPL = 0.000`) + **Self-Distillation** converts our 50M `Token-MoE` into a `DoubleRouter (M=8/32)` with only **`+4.5%` PPL gap under strict `PURE-KL (0% CE)`** (`retrofit_moe.py`). On **`ibm-granite/granite-3.1-1b-a400m-base`** (10T tokens, no shared expert), **v3 Pure Router-Only (`100%` frozen experts, `6.02 MB` delta)** reaches **`M=24: 4.23 (+20.0%)`**, **`M=16: 5.87 (+66.7%)`**, and **`M=32: 3.52 (0.0% forgetting)`** (`retrofit_granite_v3.py`, `results_real_moe_v3/`). Scaling to **`Moonlight-16B-A3B-Instruct` Q4** (`16B` total / `3B` active, **2 native shared experts**, MLA) via fused `F.grouped_mm` Pure Router-Only retrofit (**`15.8 MB` delta, `2.72 GB` training VRAM, `19.1 min`** on RTX 4060!) slashes the gap to **`M=48/64: 3.911 (+2.4%)`**, **`M=32/64: 4.640 (+21.5%)`**, and **`M=64/64: 3.818 (+0.0%)`**, nails **5/5 live factual prompts**, closes **84% of the gap to Oracle** via `SwitchGateHead`, and runs **live in `infer.py` at `25.8 tok/s` pure decode (`8.83×` Triton W4A16 speedup over `2.92 tok/s` eager Q4) inside `5.27–5.30 GB` VRAM** on an 8 GB RTX 4060 with real `RAM → VRAM` swapping and **`8.29×` faster pure decode over real cold physical SSD**. Removing the single-column lock via **`v2` Per-Layer Hybrid Coarse Routing (`[24 × 64]`)** cuts the `50%` (`M=32/64`) PPL gap by nearly a third (**`4.640 [+21.5%] → 4.381 [+14.7%]`**, `M=48/64: 3.897 [+2.1%]`) at the exact same VRAM and speed (`retrofit_moonlight_audit.py`, `retrofit_moonlight_router.py`, `retrofit_moonlight_perlayer.py`, `benchmark_moonlight_speed.py`, `results_moonlight/`).
 - **6-Domain Chat SFT + One-File `infer.py`:** SFT drops assistant PPL from **`11.17 → 6.44`** in 41 min on a single 8 GB RTX 4060 while preserving vertical specialization (**`+213.4%` RU anti-pruning**), exhibiting emergent **compositional routing** (`CODE:5 + RU:3`, `RU:6 + MATH:2`), and running at **`50–66 tok/s`** with a live Terminal Expert HUD (`infer.py`).
 - **Orthogonal Attention Compatibility (`GQA + SWA`):** Verified with Grouped-Query + Sliding-Window Attention (`fast_double_router.py`) without breaking vertical domain specialization.
 - **Multilingual On-Device Translation Pilot (`DoubleRouter-MT`, 4 langs / 6 directions):** Distilled `facebook/nllb-200-3.3B` (via 1-time offline Top-16 Logit-KL + SeqKD, pruned 32K vocab) into a `100.9M` Encoder-Decoder (`6 Enc + 3 Dec` GQA+RoPE) that spontaneously partitions all `16/16` columns by **target language** (`purity = 0.667`), physically prunes **−75% routed weights (`100.9M → 51.3M`, `49 MB` INT8)** with only **`−0.11 BLEU`** on full `FLORES-200 devtest` (`18.76 → 18.65`, while `WORST-4` collapses to `2.71`), and runs at **`97.1 tok/s` FP32 / `267.1 tok/s` INT8** on 4 CPU threads. Against iso-active `Dense-Small (41.8M)` at `47.5M` tokens, `DoubleRouter-MT` wins **3/3 multi-target `EN→X` directions (`+0.53 BLEU` avg)** while trailing on shared-target `X→EN` (`−0.80 BLEU`), yielding an honest overall tie (`18.76` vs `18.90`) that pinpoints the data/language-count threshold needed for MoE capacity to dominate (`mt/`, `results_mt/`).
@@ -198,6 +198,22 @@ To test whether Hungarian Vertical Alignment generalizes beyond 50M models, we e
 
 ![Moonlight-16B Real-Hardware Speed & Pareto Benchmark](results_moonlight/moonlight_16b_speed_benchmark.png)
 
+   - **`v2` Breakthrough — Per-Layer Hybrid Coarse Routing (`[24 × 64]`, [`retrofit_moonlight_perlayer.py`](retrofit_moonlight_perlayer.py), `28.6 MB` delta, `15.9 min`, `100%` frozen experts):**
+     Our audit revealed that inside `50%` (`32/64`) frozen experts lies **`Indep-FULL Oracle = 3.960 (+3.7%)`** — meaning v1's single global column lock left `~18%` PPL on the table. Replacing the shared vertical mask with a per-layer **`Layer-Local Hybrid`** router (`pool(hn2_l)` + free `prefix_hist_l` using always-resident `gate_w`, winning over `One-Shot L1`: zero-shot `4.448` vs `4.555`) **slashes error across every budget at the exact same `5.29 GB` VRAM, `0.00` decode misses, and `22–25+ tok/s` Triton W4A16 speed**:
+
+| Budget (`L2..L25`, 0 misses) | v1 Global Vertical | **v2 Per-Layer Hybrid** | Δ Gap | v2 Domain PPL (`en / ru / code / math / med / leg`) |
+| :--- | :---: | :---: | :---: | :---: |
+| **`M=64/64`** *(Teacher Bypass)* | `3.818` (`+0.0%`) | **`3.818`** (`+0.0%`) | exact | `3.05 / 4.93 / 2.81 / 2.06 / 2.77 / 12.81` |
+| **`M=48/64`** *(75%)* | `3.911` (`+2.4%`) | **`3.897`** (**`+2.1%`**) | **`−0.3%`** | `3.11 / 5.18 / 2.82 / 2.16 / 2.79 / 12.84` |
+| **`M=32/64`** *(50%, 8 GB VRAM!)* | `4.640` (`+21.5%`) | **`4.381`** (**`+14.7%`**) | **`−6.8%`** | **`3.58`** / `5.84 / 2.97 / 2.52 / 3.00 / 15.12` |
+| `M_avg=32/64` *(Non-Uniform `M_l`)* | — | `4.388` (`+14.9%`) | `−6.6%` | `3.59 / 5.83 / 2.96 / 2.53 / 3.01 / 15.18` |
+| `M=24/64` *(37.5%)* | `5.669` (`+48.5%`) | **`5.250`** (**`+37.5%`**) | **`−11.0%`** | `4.66 / 6.88 / 3.13 / 3.05 / 3.50 / 19.52` |
+| `M=16/64` *(25%)* | `9.463` (`+147.8%`) | **`7.977`** (**`+108.9%`**) | **`−38.9%`** | `8.24 / 9.79 / 3.69 / 4.34 / 5.79 / 34.37` |
+
+*Live `infer.py` quality check at `50%` (`5.29 GB` VRAM, `22.1–25.3 tok/s`): on `"Какая столица у Франции? Ответь одним предложением."`, v1 wandered into South/North Europe geography, whereas **v2 answers cleanly `"Столицой Франции является Париж."` (`RU:10`, exact `<|im_end|>` stop in 11 tokens)**; on gold symbol it adds atomic number `79` (`"Au. The element has the atomic number 79..."`, **`25.3 tok/s`**); on Python binary search it emits documented code (`22.1 tok/s`, `CODE:7`).*
+
+![Moonlight-16B v1 vs v2 Per-Layer Comparison](results_moonlight/moonlight_16b_perlayer_comparison.png)
+
 ---
 
 ## 3. 6-Domain Chat SFT & Live Causal Pruning Demo
@@ -320,8 +336,11 @@ Zero repo dependencies (`torch`, `tokenizers`, stdlib). Auto-detects Base vs SFT
 # Interactive chat / completion with live Expert HUD
 python3 infer.py results_sft/economy_s_double_router_sft.pt
 
-# Live Moonlight-16B-A3B-Instruct Q4 inside 8 GB RTX 4060 VRAM (5.26-5.28 GB VRAM,
-# Triton W4A16 25.8 tok/s pure decode / 15.8-22.2 tok/s cold chat incl. JIT & RAM->VRAM swap):
+# Live Moonlight-16B-A3B-Instruct Q4 v2 Per-Layer Hybrid inside 8 GB RTX 4060 VRAM
+# (5.29-5.30 GB VRAM, Triton W4A16 22.1-25.3 tok/s cold chat / 25.8 tok/s pure decode):
+python3 infer.py results_moonlight/moonlight_16b_perlayer_router_only.pt --temp 0.2
+
+# Or v1 Global Vertical (15.8 MB delta, includes SwitchGateHead):
 python3 infer.py results_moonlight/moonlight_16b_double_router_router_only.pt --temp 0.2
 
 # Or Granite-3.1 v3 Pure Router-Only (6 MB delta, 100% frozen experts, exact Teacher bypass at /m 32):
@@ -359,7 +378,7 @@ Every experiment in this repository has a ready-to-run Colab/Jupyter notebook:
 ## Repository Layout
 
 - `infer.py` — Standalone one-file BF16/Q4 inference engine with KV-cache, auto-calibrated Expert HUD, and live `/prune` & `/drop` (supports native Base/SFT DoubleRouter checkpoints, Granite-3.1 deltas, and **16B `Moonlight-16B-A3B-Instruct` Q4** with real `RAM → VRAM` vertical-column swapping).
-- `retrofit_moonlight_audit.py`, `retrofit_moonlight_router.py` & `benchmark_moonlight_speed.py` — **16B Native Shared-Expert MoE** zero-shot audit, **`F.grouped_mm` Pure Router-Only** retrofit (`15.8 MB` delta, `100%` frozen experts), and real-hardware **Triton W4A16 / `RAM → VRAM` / SSD** offloading benchmark (`results_moonlight/`).
+- `retrofit_moonlight_audit.py`, `retrofit_moonlight_router.py`, `retrofit_moonlight_perlayer.py` & `benchmark_moonlight_speed.py` — **16B Native Shared-Expert MoE** zero-shot audit, **`v1` Global Vertical** (`15.8 MB`), **`v2` Per-Layer Hybrid** (`28.6 MB`, `4.381` at 50% VRAM), and real-hardware **Triton W4A16 / `RAM → VRAM` / SSD** offloading benchmark (`results_moonlight/`).
 - `retrofit_moe.py` — Unsupervised Hungarian Vertical Alignment + Self-Distillation retrofit suite (`results_retrofit/`).
 - `retrofit_real_moe.py`, `retrofit_granite_distill.py`, `retrofit_granite_v2.py` & `retrofit_granite_v3.py` — Real 10T-token open-weights MoE alignment, v1 `PURE-KL` LoRA, v2 Pinned Super-Columns + `KL+CE`, and v3 Per-Layer Energy Pinning + **Pure Router-Only (`100%` frozen experts, `6.02 MB` delta)** on `Granite-3.1-1B-A400M` (`results_real_moe/`, `results_real_moe_v2/`, `results_real_moe_v3/`).
 - `model.py` & `fast_double_router.py` — Iso-FLOP `Dense`, `Token-MoE`, `DoubleRouter` (v4), and `GQA + SWA` compatible variant.
