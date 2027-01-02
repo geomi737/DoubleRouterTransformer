@@ -1,0 +1,520 @@
+{
+  "model_id": "mlx-community/Moonlight-16B-A3B-Instruct-4-bit",
+  "version": "v1_grouped_mm_pure_router_only",
+  "resident_layers": [
+    0,
+    1,
+    26
+  ],
+  "n_pinned": 4,
+  "n_train_seqs": 1200,
+  "fine_steps_per_layer": 220,
+  "teacher_val_ppl": 3.818,
+  "teacher_dom_ppl": {
+    "en_chat": 3.05,
+    "ru_chat": 4.93,
+    "code": 2.81,
+    "math": 2.06,
+    "medical": 2.77,
+    "legal": 12.81
+  },
+  "zeroshot_step0": {
+    "64": {
+      "val_ppl": 3.818,
+      "gap_pct": 0.01,
+      "dom_ppl": {
+        "en_chat": 3.05,
+        "ru_chat": 4.93,
+        "code": 2.81,
+        "math": 2.06,
+        "medical": 2.77,
+        "legal": 12.81
+      }
+    },
+    "48": {
+      "val_ppl": 3.947,
+      "gap_pct": 3.39,
+      "dom_ppl": {
+        "en_chat": 3.3,
+        "ru_chat": 5.18,
+        "code": 2.85,
+        "math": 2.16,
+        "medical": 2.77,
+        "legal": 12.93
+      }
+    },
+    "32": {
+      "val_ppl": 4.756,
+      "gap_pct": 24.58,
+      "dom_ppl": {
+        "en_chat": 4.42,
+        "ru_chat": 6.2,
+        "code": 3.01,
+        "math": 2.73,
+        "medical": 3.13,
+        "legal": 16.42
+      }
+    },
+    "24": {
+      "val_ppl": 5.895,
+      "gap_pct": 54.39,
+      "dom_ppl": {
+        "en_chat": 6.1,
+        "ru_chat": 7.43,
+        "code": 3.35,
+        "math": 3.41,
+        "medical": 3.88,
+        "legal": 20.87
+      }
+    },
+    "16": {
+      "val_ppl": 9.917,
+      "gap_pct": 159.74,
+      "dom_ppl": {
+        "en_chat": 11.93,
+        "ru_chat": 10.28,
+        "code": 4.17,
+        "math": 5.33,
+        "medical": 8.94,
+        "legal": 39.05
+      }
+    }
+  },
+  "m_sweep_trained": {
+    "64": {
+      "val_ppl": 3.818,
+      "gap_pct": 0.01,
+      "dom_ppl": {
+        "en_chat": 3.05,
+        "ru_chat": 4.93,
+        "code": 2.81,
+        "math": 2.06,
+        "medical": 2.77,
+        "legal": 12.81
+      }
+    },
+    "48": {
+      "val_ppl": 3.911,
+      "gap_pct": 2.43,
+      "dom_ppl": {
+        "en_chat": 3.27,
+        "ru_chat": 5.14,
+        "code": 2.82,
+        "math": 2.16,
+        "medical": 2.75,
+        "legal": 12.7
+      }
+    },
+    "32": {
+      "val_ppl": 4.64,
+      "gap_pct": 21.52,
+      "dom_ppl": {
+        "en_chat": 4.29,
+        "ru_chat": 6.08,
+        "code": 2.96,
+        "math": 2.63,
+        "medical": 3.08,
+        "legal": 15.94
+      }
+    },
+    "24": {
+      "val_ppl": 5.669,
+      "gap_pct": 48.49,
+      "dom_ppl": {
+        "en_chat": 5.93,
+        "ru_chat": 7.16,
+        "code": 3.26,
+        "math": 3.19,
+        "medical": 3.79,
+        "legal": 19.83
+      }
+    },
+    "16": {
+      "val_ppl": 9.463,
+      "gap_pct": 147.84,
+      "dom_ppl": {
+        "en_chat": 11.55,
+        "ru_chat": 9.63,
+        "code": 4.02,
+        "math": 4.74,
+        "medical": 8.46,
+        "legal": 40.0
+      }
+    }
+  },
+  "purity_routable_m32": 0.408,
+  "layer_logs": [
+    {
+      "layer": 2,
+      "before": 0.0734,
+      "after": 0.0691,
+      "accepted": true,
+      "mean_abs_d": 0.004351,
+      "tau": 1.0013,
+      "gain": 0.9058
+    },
+    {
+      "layer": 3,
+      "before": 0.0851,
+      "after": 0.08,
+      "accepted": true,
+      "mean_abs_d": 0.004212,
+      "tau": 1.0135,
+      "gain": 0.9097
+    },
+    {
+      "layer": 4,
+      "before": 0.0796,
+      "after": 0.0743,
+      "accepted": true,
+      "mean_abs_d": 0.003934,
+      "tau": 1.0112,
+      "gain": 0.907
+    },
+    {
+      "layer": 5,
+      "before": 0.0956,
+      "after": 0.0899,
+      "accepted": true,
+      "mean_abs_d": 0.003931,
+      "tau": 1.0113,
+      "gain": 0.8944
+    },
+    {
+      "layer": 6,
+      "before": 0.0666,
+      "after": 0.0634,
+      "accepted": true,
+      "mean_abs_d": 0.003307,
+      "tau": 0.9833,
+      "gain": 0.9106
+    },
+    {
+      "layer": 7,
+      "before": 0.0938,
+      "after": 0.0867,
+      "accepted": true,
+      "mean_abs_d": 0.00371,
+      "tau": 1.0007,
+      "gain": 0.881
+    },
+    {
+      "layer": 8,
+      "before": 0.0768,
+      "after": 0.0732,
+      "accepted": true,
+      "mean_abs_d": 0.003269,
+      "tau": 0.9777,
+      "gain": 0.8983
+    },
+    {
+      "layer": 9,
+      "before": 0.0862,
+      "after": 0.0818,
+      "accepted": true,
+      "mean_abs_d": 0.003442,
+      "tau": 0.9489,
+      "gain": 0.8936
+    },
+    {
+      "layer": 10,
+      "before": 0.1016,
+      "after": 0.0956,
+      "accepted": true,
+      "mean_abs_d": 0.003537,
+      "tau": 0.9876,
+      "gain": 0.8805
+    },
+    {
+      "layer": 11,
+      "before": 0.0907,
+      "after": 0.0867,
+      "accepted": true,
+      "mean_abs_d": 0.003332,
+      "tau": 0.9614,
+      "gain": 0.8967
+    },
+    {
+      "layer": 12,
+      "before": 0.1068,
+      "after": 0.0986,
+      "accepted": true,
+      "mean_abs_d": 0.003569,
+      "tau": 0.9945,
+      "gain": 0.8684
+    },
+    {
+      "layer": 13,
+      "before": 0.1052,
+      "after": 0.099,
+      "accepted": true,
+      "mean_abs_d": 0.003492,
+      "tau": 0.9867,
+      "gain": 0.8879
+    },
+    {
+      "layer": 14,
+      "before": 0.1108,
+      "after": 0.103,
+      "accepted": true,
+      "mean_abs_d": 0.00352,
+      "tau": 1.0225,
+      "gain": 0.8843
+    },
+    {
+      "layer": 15,
+      "before": 0.1007,
+      "after": 0.0957,
+      "accepted": true,
+      "mean_abs_d": 0.003141,
+      "tau": 0.9967,
+      "gain": 0.9062
+    },
+    {
+      "layer": 16,
+      "before": 0.0904,
+      "after": 0.0866,
+      "accepted": true,
+      "mean_abs_d": 0.003065,
+      "tau": 0.9946,
+      "gain": 0.9206
+    },
+    {
+      "layer": 17,
+      "before": 0.0891,
+      "after": 0.0836,
+      "accepted": true,
+      "mean_abs_d": 0.003193,
+      "tau": 1.0091,
+      "gain": 0.9083
+    },
+    {
+      "layer": 18,
+      "before": 0.1067,
+      "after": 0.101,
+      "accepted": true,
+      "mean_abs_d": 0.003266,
+      "tau": 1.0098,
+      "gain": 0.9069
+    },
+    {
+      "layer": 19,
+      "before": 0.1091,
+      "after": 0.1022,
+      "accepted": true,
+      "mean_abs_d": 0.003252,
+      "tau": 1.0148,
+      "gain": 0.9011
+    },
+    {
+      "layer": 20,
+      "before": 0.1117,
+      "after": 0.1041,
+      "accepted": true,
+      "mean_abs_d": 0.003137,
+      "tau": 1.016,
+      "gain": 0.9107
+    },
+    {
+      "layer": 21,
+      "before": 0.1046,
+      "after": 0.0976,
+      "accepted": true,
+      "mean_abs_d": 0.00299,
+      "tau": 1.0013,
+      "gain": 0.9052
+    },
+    {
+      "layer": 22,
+      "before": 0.126,
+      "after": 0.1181,
+      "accepted": true,
+      "mean_abs_d": 0.002866,
+      "tau": 1.0095,
+      "gain": 0.9028
+    },
+    {
+      "layer": 23,
+      "before": 0.0635,
+      "after": 0.0597,
+      "accepted": true,
+      "mean_abs_d": 0.002712,
+      "tau": 1.006,
+      "gain": 0.9165
+    },
+    {
+      "layer": 24,
+      "before": 0.076,
+      "after": 0.0722,
+      "accepted": true,
+      "mean_abs_d": 0.002618,
+      "tau": 1.0023,
+      "gain": 0.9128
+    },
+    {
+      "layer": 25,
+      "before": 0.0667,
+      "after": 0.0623,
+      "accepted": true,
+      "mean_abs_d": 0.002594,
+      "tau": 1.0021,
+      "gain": 0.9119
+    }
+  ],
+  "pruning_m32": {
+    "en_chat": {
+      "teacher": 3.05,
+      "dr_m32": 4.29,
+      "best32": 5.02,
+      "best_delta": 16.95,
+      "worst32": 22.54,
+      "worst_delta": 425.48
+    },
+    "ru_chat": {
+      "teacher": 4.93,
+      "dr_m32": 6.08,
+      "best32": 6.3,
+      "best_delta": 3.57,
+      "worst32": 44690.73,
+      "worst_delta": 734944.95
+    },
+    "code": {
+      "teacher": 2.81,
+      "dr_m32": 2.96,
+      "best32": 2.95,
+      "best_delta": -0.32,
+      "worst32": 149.57,
+      "worst_delta": 4953.18
+    },
+    "math": {
+      "teacher": 2.06,
+      "dr_m32": 2.63,
+      "best32": 2.54,
+      "best_delta": -3.45,
+      "worst32": 33.98,
+      "worst_delta": 1191.96
+    },
+    "medical": {
+      "teacher": 2.77,
+      "dr_m32": 3.08,
+      "best32": 3.13,
+      "best_delta": 1.61,
+      "worst32": 50.18,
+      "worst_delta": 1529.14
+    },
+    "legal": {
+      "teacher": 12.81,
+      "dr_m32": 15.94,
+      "best32": 15.92,
+      "best_delta": -0.14,
+      "worst32": 176.69,
+      "worst_delta": 1008.48
+    }
+  },
+  "switch_gate": {
+    "lambda_io": 0.15,
+    "policies": {
+      "Static M=32 (never switch)": {
+        "Pure (1-Dom)": {
+          "trig_pct": 0.0,
+          "ppl": 4.07
+        },
+        "Trap (8-tok insert)": {
+          "trig_pct": 0.0,
+          "ppl": 4.86
+        },
+        "Real Switch (A->B)": {
+          "trig_pct": 0.0,
+          "ppl": 19.66
+        },
+        "mix_cost": 2.0692
+      },
+      "Always Switch (100%)": {
+        "Pure (1-Dom)": {
+          "trig_pct": 100.0,
+          "ppl": 4.13
+        },
+        "Trap (8-tok insert)": {
+          "trig_pct": 100.0,
+          "ppl": 5.29
+        },
+        "Real Switch (A->B)": {
+          "trig_pct": 100.0,
+          "ppl": 7.15
+        },
+        "mix_cost": 1.8376
+      },
+      "Heuristic CoarseOOP (>=0.50)": {
+        "Pure (1-Dom)": {
+          "trig_pct": 0.0,
+          "ppl": 4.07
+        },
+        "Trap (8-tok insert)": {
+          "trig_pct": 0.0,
+          "ppl": 4.86
+        },
+        "Real Switch (A->B)": {
+          "trig_pct": 29.2,
+          "ppl": 12.57
+        },
+        "mix_cost": 1.908
+      },
+      "Learned SwitchGate (g >= 0.50)": {
+        "Pure (1-Dom)": {
+          "trig_pct": 1.4,
+          "ppl": 4.07
+        },
+        "Trap (8-tok insert)": {
+          "trig_pct": 9.7,
+          "ppl": 4.92
+        },
+        "Real Switch (A->B)": {
+          "trig_pct": 62.5,
+          "ppl": 8.39
+        },
+        "mix_cost": 1.7725
+      },
+      "Oracle (true dL > lambda_io)": {
+        "Pure (1-Dom)": {
+          "trig_pct": 1.4,
+          "ppl": 4.06
+        },
+        "Trap (8-tok insert)": {
+          "trig_pct": 6.9,
+          "ppl": 4.76
+        },
+        "Real Switch (A->B)": {
+          "trig_pct": 83.3,
+          "ppl": 7.18
+        },
+        "mix_cost": 1.7144
+      }
+    }
+  },
+  "live_fact_check": {
+    "teacher_64": {
+      "The capital of France is": " Paris, which is located in the northern part of the country. It is the most pop",
+      "The chemical symbol for gold is": " Au, and its atomic number is 79. Gold is a transition metal and is known",
+      "Столица России — это город": " Санкт-Петербург. В его истории многочисленных лю",
+      "def binary_search(arr, target):\n    left, right = 0, len(arr) - 1\n    while left <= right:\n": "        mid = (left + right) // 2\\n        if arr[mid] ==",
+      "Question: What is 15 + 27?\nAnswer:": " 42\\n\\nQuestion: What is 30 + 45?\\nAnswer: 75\\n\\n"
+    },
+    "dr_48": {
+      "The capital of France is": " Paris. It is located in the northern part of the country and is known for its iconic",
+      "The chemical symbol for gold is": " Au, which comes from the Latin word for gold, aurum. The chemical symbol for",
+      "Столица России — это город": " Москва. В Москве существует множество музеев, музе",
+      "def binary_search(arr, target):\n    left, right = 0, len(arr) - 1\n    while left <= right:\n": "        mid = (left + right) // 2\\n        if arr[mid] ==",
+      "Question: What is 15 + 27?\nAnswer:": " 42\\nQuestion: What is 18 + 24?\\nAnswer: 42\\n"
+    },
+    "dr_32": {
+      "The capital of France is": " Paris. ( )\\n A. B. C. D. \\n \\n The capital of France",
+      "The chemical symbol for gold is": " Au. The chemical symbol for gold is Au. The chemical symbol for gold is Au.",
+      "Столица России — это город": " Москва. В Москве существует множество музеев, которые явля",
+      "def binary_search(arr, target):\n    left, right = 0, len(arr) - 1\n    while left <= right:\n": "        mid = (left + right) // 2\\n        if arr[mid] ==",
+      "Question: What is 15 + 27?\nAnswer:": " 42\\nExplanation: To find the sum of 15 and 27, we simply"
+    }
+  },
+  "delta_ckpt_mb": 15.8,
+  "peak_vram_gb": 2.72,
+  "elapsed_sec": 1143.4
+}

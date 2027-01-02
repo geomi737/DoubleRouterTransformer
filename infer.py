@@ -709,21 +709,26 @@ def build_expert_hud(
     dom_counts: dict[str, int] = {}
     max_p = max(coarse_probs) if coarse_probs else 1.0
     mean_p = (sum(coarse_probs) / len(coarse_probs)) if coarse_probs else 1.0
-    for col, prob in zip(chosen_cols, coarse_probs):
+    max_rows = 16
+    for idx_r, (col, prob) in enumerate(zip(chosen_cols, coarse_probs)):
         prof = profiles.get(col)
         dom_key = prof.primary_domain if prof else "MIXED"
         label = prof.display_label if prof else "UNKNOWN"
         dom_counts[dom_key] = dom_counts.get(dom_key, 0) + 1
 
-        # Relative importance bar among selected Top-M + coarse_scale multiplier
-        rel = prob / max(max_p, 1e-6)
-        n_bars = max(1, min(5, int(round(rel * 5))))
-        bar = "█" * n_bars + "░" * (5 - n_bars)
-        scale_val = prob / max(mean_p, 1e-6)
-        metric = f"{scale_val:4.2f}x"
-        left_part = f"C{col:02d} - {label:<9s}"
-        row_vis = f"{clr(dom_key, left_part, bold=True)} {clr(dom_key, bar)} {dim(metric)}"
-        lines.append("│ " + pad_ansi(row_vis, inner_w) + " │")
+        if idx_r < max_rows:
+            # Relative importance bar among selected Top-M + coarse_scale multiplier
+            rel = prob / max(max_p, 1e-6)
+            n_bars = max(1, min(5, int(round(rel * 5))))
+            bar = "█" * n_bars + "░" * (5 - n_bars)
+            scale_val = prob / max(mean_p, 1e-6)
+            metric = f"{scale_val:4.2f}x"
+            left_part = f"C{col:02d} - {label:<9s}"
+            row_vis = f"{clr(dom_key, left_part, bold=True)} {clr(dom_key, bar)} {dim(metric)}"
+            lines.append("│ " + pad_ansi(row_vis, inner_w) + " │")
+    if len(chosen_cols) > max_rows:
+        more_txt = dim(f"... +{len(chosen_cols) - max_rows} more columns")
+        lines.append("│ " + pad_ansi(more_txt, inner_w) + " │")
 
     # Domain vote summary footer inside HUD
     lines.append(sep_bar)
@@ -1278,6 +1283,711 @@ class GraniteDoubleRouterInferenceAdapter(nn.Module):
         return total, working, active
 
 
+class _MoonlightTokenizerShim:
+    """Direct tiktoken shim matching DirectMoonlightTokenizer with chat special-token support."""
+
+    PAT_STR = "|".join([
+        r"""[\p{Han}]+""",
+        r"""[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]*[\p{Ll}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?""",
+        r"""[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]+[\p{Ll}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?""",
+        r"""\p{N}{1,3}""",
+        r""" ?[^\s\p{L}\p{N}]+[\r\n]*""",
+        r"""\s*[\r\n]+""",
+        r"""\s+(?!\S)""",
+        r"""\s+""",
+    ])
+
+    def __init__(self, snap_dir: Path):
+        import json
+        import tiktoken
+        from tiktoken.load import load_tiktoken_bpe
+
+        with open(snap_dir / "tokenizer_config.json", "r", encoding="utf-8") as f:
+            tcfg = json.load(f)
+        added = {int(k): v["content"] for k, v in tcfg["added_tokens_decoder"].items()}
+        ranks = load_tiktoken_bpe(str(snap_dir / "tiktoken.model"))
+        self.n_base = len(ranks)
+        special = {added.get(i, f"<|reserved_token_{i}|>"): i for i in range(self.n_base, self.n_base + 258)}
+        self.enc = tiktoken.Encoding(
+            name="moonlight",
+            pat_str=self.PAT_STR,
+            mergeable_ranks=ranks,
+            special_tokens=special,
+        )
+        self.stop_token_ids = {163585, 163586}
+
+    class _Encoded:
+        def __init__(self, ids: list[int]):
+            self.ids = ids
+
+    def encode(self, text: str):
+        return self._Encoded(self.enc.encode(text, allowed_special="all"))
+
+    def decode(self, ids: list[int]) -> str:
+        clean = [int(i) for i in ids if 0 <= int(i) < self.n_base]
+        return self.enc.decode(clean, errors="replace")
+
+    def token_to_id(self, tok: str) -> Optional[int]:
+        if tok in ("<|endoftext|>", "<|im_end|>"):
+            return 163586
+        if tok == "[EOS]":
+            return 163585
+        if tok == "[BOS]":
+            return 163584
+        return None
+
+
+class _MoonlightCoarseRouter(nn.Module):
+    """Exact inference copy of PinnedCoarseRouterMoonlight from retrofit_moonlight_router.py."""
+
+    def __init__(self, d_model: int = 2048, num_experts: int = 64, n_pinned: int = 4, hidden: int = 512):
+        super().__init__()
+        self.num_experts = num_experts
+        self.n_pinned = n_pinned
+        pinned_mask = torch.zeros(num_experts, dtype=torch.bool)
+        if n_pinned > 0:
+            pinned_mask[:n_pinned] = True
+        self.register_buffer("pinned_mask", pinned_mask)
+        self.register_buffer("pinned_idx", torch.arange(n_pinned, dtype=torch.long))
+        self.register_buffer("routable_idx", torch.arange(n_pinned, num_experts, dtype=torch.long))
+        self.n_routable = num_experts - n_pinned
+
+        self.proj = nn.Sequential(
+            nn.LayerNorm(3 * d_model),
+            nn.Dropout(0.05),
+            nn.Linear(3 * d_model, hidden),
+            nn.GELU(),
+            nn.Dropout(0.05),
+            nn.Linear(hidden, d_model),
+        )
+        self.centroids = nn.Parameter(torch.randn(num_experts, d_model) * (d_model ** -0.5))
+        self.logit_scale = nn.Parameter(torch.tensor(math.log(6.0)))
+
+    @staticmethod
+    def pool_prefix(h: torch.Tensor, prefix_lens: torch.Tensor) -> torch.Tensor:
+        B, T, _ = h.shape
+        pos = torch.arange(T, device=h.device).unsqueeze(0)
+        mask = pos < prefix_lens.unsqueeze(1)
+        mf = mask.unsqueeze(-1).to(h.dtype)
+        mean_h = (h * mf).sum(dim=1) / prefix_lens.clamp(min=1).unsqueeze(1).to(h.dtype)
+        max_h = h.masked_fill(~mask.unsqueeze(-1), -1e4).max(dim=1).values
+        last_idx = (prefix_lens - 1).clamp(min=0, max=T - 1)
+        last_h = h[torch.arange(B, device=h.device), last_idx]
+        return torch.cat([mean_h, max_h, last_h], dim=-1)
+
+    @staticmethod
+    def pool_window(h_win: torch.Tensor) -> torch.Tensor:
+        return torch.cat([h_win.mean(dim=1), h_win.max(dim=1).values, h_win[:, -1, :]], dim=-1)
+
+    @torch.no_grad()
+    def forward_from_pooled(self, pooled: torch.Tensor, top_m: int, allowed_columns: Optional[torch.Tensor] = None):
+        B = pooled.size(0)
+        q = F.normalize(self.proj(pooled.float()), dim=-1)
+        c = F.normalize(self.centroids.float(), dim=-1)
+        scale = self.logit_scale.float().exp().clamp(1.0, 20.0)
+        raw_logits = (q @ c.T) * scale
+        raw_probs = torch.sigmoid(raw_logits)
+
+        if allowed_columns is not None:
+            am = allowed_columns.to(device=pooled.device, dtype=torch.bool)
+            if am.dim() == 1:
+                am = am.unsqueeze(0).expand(B, -1)
+            k_sel = min(int(am[0].sum().item()), self.num_experts)
+            sel = raw_logits.masked_fill(~am, -1e9)
+            top_cols = sel.topk(k_sel, dim=-1).indices if k_sel > 0 else torch.empty((B, 0), dtype=torch.long, device=pooled.device)
+            col_mask = torch.zeros((B, self.num_experts), dtype=torch.bool, device=pooled.device).scatter_(1, top_cols, True)
+            return top_cols, col_mask, raw_logits, raw_probs
+
+        k_dyn = max(0, min(top_m - self.n_pinned, self.n_routable))
+        sel_r = raw_logits.masked_fill(self.pinned_mask.unsqueeze(0), -1e9) if self.n_pinned > 0 else raw_logits
+        dyn_cols = sel_r.topk(k_dyn, dim=-1).indices if k_dyn > 0 else torch.empty((B, 0), dtype=torch.long, device=pooled.device)
+        if self.n_pinned > 0:
+            pin_exp = self.pinned_idx.unsqueeze(0).expand(B, -1)
+            top_cols = torch.cat([pin_exp, dyn_cols], dim=-1)
+        else:
+            top_cols = dyn_cols
+        col_mask = torch.zeros((B, self.num_experts), dtype=torch.bool, device=pooled.device).scatter_(1, top_cols, True)
+        return top_cols, col_mask, raw_logits, raw_probs
+
+    @torch.no_grad()
+    def route(self, h_l1: torch.Tensor, prefix_lens: torch.Tensor, top_m: int, allowed_columns: Optional[torch.Tensor] = None):
+        pooled = self.pool_prefix(h_l1, prefix_lens)
+        top_cols, col_mask, _, raw_probs = self.forward_from_pooled(pooled, top_m=top_m, allowed_columns=allowed_columns)
+        top_probs = raw_probs.gather(1, top_cols) if top_cols.size(1) > 0 else raw_probs[:, :0]
+        return top_cols, top_probs, col_mask, raw_probs
+
+
+class _MoonlightSwitchGateHead(nn.Module):
+    """Exact inference copy of MoonlightSwitchGateHead from retrofit_moonlight_router.py."""
+
+    def __init__(self, d_model: int = 2048, k_dyn: int = 28):
+        super().__init__()
+        self.k_dyn = k_dyn
+        self.ctx_proj = nn.Linear(3 * d_model, 32)
+        in_dim = 32 + 2 * k_dyn + 6
+        self.mlp = nn.Sequential(nn.Linear(in_dim, 64), nn.SiLU(), nn.Linear(64, 1))
+
+    @torch.no_grad()
+    def forward(self, pooled: torch.Tensor, cur_probs: torch.Tensor, loaded_mask: torch.Tensor, pinned_mask: torch.Tensor):
+        routable = ~pinned_mask.unsqueeze(0)
+        in_m = loaded_mask & routable
+        out_m = (~loaded_mask) & routable
+        K = self.k_dyn
+        top_in = torch.topk(cur_probs.masked_fill(~in_m, -1.0), k=min(K, cur_probs.size(-1)), dim=-1).values.clamp(min=0.0)
+        top_out = torch.topk(cur_probs.masked_fill(~out_m, -1.0), k=min(K, cur_probs.size(-1)), dim=-1).values.clamp(min=0.0)
+        want_top = torch.topk(cur_probs.masked_fill(~routable, -1e9), k=min(K, cur_probs.size(-1)), dim=-1).indices
+        oop_frac = 1.0 - torch.gather(loaded_mask.float(), dim=-1, index=want_top).mean(dim=-1, keepdim=True)
+        mean_in = top_in.mean(dim=-1, keepdim=True)
+        max_in = top_in[:, :1]
+        mean_out = top_out.mean(dim=-1, keepdim=True)
+        max_out = top_out[:, :1]
+        feats = torch.cat([
+            F.silu(self.ctx_proj(pooled.float())),
+            top_in, top_out, oop_frac, mean_in, max_in, mean_out,
+            mean_out - mean_in, max_out - max_in,
+        ], dim=-1)
+        return self.mlp(feats).squeeze(-1)
+
+
+class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
+    """
+    Packed MLX-Q4 Moonlight-16B-A3B-Instruct + Pure Router-Only DoubleRouter delta.
+    Keeps all 64 vertical columns (L2..L25) in Host RAM (~7.48 GB) and caches up to
+    `max_vram_cols` active columns in GPU VRAM with real RAM -> VRAM swapping.
+    """
+
+    D_MODEL = 2048
+    N_HEADS = 16
+    KV_LORA_RANK = 512
+    QK_NOPE_DIM = 128
+    QK_ROPE_DIM = 64
+    Q_HEAD_DIM = 192
+    V_HEAD_DIM = 128
+    N_LAYERS = 27
+    E_ROUTED = 64
+    K_ACTIVE = 6
+    ROUTED_SCALE = 2.446
+    RMS_EPS = 1e-5
+    ROPE_THETA = 50000.0
+    VOCAB_SIZE = 163842
+
+    def __init__(self, delta_ckpt: dict, device: torch.device, model_dtype: torch.dtype):
+        super().__init__()
+        import gc
+        import json
+        from safetensors import safe_open
+
+        self.device = device
+        self.model_dtype = model_dtype
+        self.top_m = int(delta_ckpt.get("top_m", 32))
+        self.n_pinned = int(delta_ckpt.get("n_pinned", 4))
+        self.pinned_cols = list(range(self.n_pinned))
+        self.res_start = int(delta_ckpt.get("resident_start", 2))
+        self.res_end = int(delta_ckpt.get("resident_end", 26))
+        self.n_routed_layers = self.res_end - self.res_start
+        self.is_v3 = True
+
+        self.cfg = ScaleConfig(
+            vocab_size=self.VOCAB_SIZE,
+            max_seq_len=4096,
+            d_model=self.D_MODEL,
+            n_heads=self.N_HEADS,
+            n_layers=self.N_LAYERS,
+            n_dense_layers=self.res_start,
+            d_ff_dense=11264,
+            d_ff_shared=2816,
+            d_ff_expert=1408,
+            num_experts=self.E_ROUTED,
+            coarse_top_m=self.top_m,
+            fine_top_k=self.K_ACTIVE,
+        )
+
+        # Locate cached HF snapshot
+        base_id = delta_ckpt.get("base_model_id", "mlx-community/Moonlight-16B-A3B-Instruct-4-bit")
+        snap_dir = None
+        try:
+            from huggingface_hub import snapshot_download
+            snap_dir = Path(snapshot_download(base_id, local_files_only=True))
+        except Exception:
+            cand_root = Path.home() / ".cache/huggingface/hub" / f"models--{base_id.replace('/', '--')}" / "snapshots"
+            if cand_root.exists():
+                snaps = sorted([p for p in cand_root.iterdir() if p.is_dir()])
+                if snaps:
+                    snap_dir = snaps[-1]
+        if snap_dir is None or not snap_dir.exists():
+            raise FileNotFoundError(f"Could not locate local snapshot for {base_id}")
+        self.snap_dir = snap_dir
+
+        self._shifts = torch.arange(0, 32, 4, dtype=torch.int32, device=device)
+
+        # Precompute DeepSeek-V3 RoPE tables on GPU
+        inv_freq = 1.0 / (
+            self.ROPE_THETA ** (torch.arange(0, self.QK_ROPE_DIM, 2, dtype=torch.float32, device=device) / self.QK_ROPE_DIM)
+        )
+        t = torch.arange(self.cfg.max_seq_len, dtype=torch.float32, device=device)
+        freqs = torch.outer(t, inv_freq)
+        emb = torch.cat((freqs, freqs), dim=-1)
+        self.rope_cos = emb.cos()
+        self.rope_sin = emb.sin()
+
+        # Open safetensors shards
+        with open(snap_dir / "model.safetensors.index.json", "r", encoding="utf-8") as f:
+            weight_map = json.load(f)["weight_map"]
+        handles = {
+            fn: safe_open(str(snap_dir / fn), framework="pt", device="cpu")
+            for fn in sorted(set(weight_map.values()))
+        }
+
+        def get_t(key: str) -> torch.Tensor:
+            return handles[weight_map[key]].get_tensor(key)
+
+        def get_q4_gpu(prefix: str):
+            return (
+                get_t(f"{prefix}.weight").to(device),
+                get_t(f"{prefix}.scales").to(device),
+                get_t(f"{prefix}.biases").to(device),
+            )
+
+        # Embeddings stay packed Q4 on CPU (0 MB VRAM)
+        self.emb_w = get_t("model.embed_tokens.weight").contiguous()
+        self.emb_s = get_t("model.embed_tokens.scales").contiguous()
+        self.emb_b = get_t("model.embed_tokens.biases").contiguous()
+
+        # Output norm & LM Head packed Q4 on GPU (~190 MB VRAM)
+        self.final_norm = get_t("model.norm.weight").to(device=device, dtype=torch.float32)
+        self.lm_head = get_q4_gpu("lm_head")
+        self.VOCAB_SIZE = int(self.lm_head[0].shape[0])
+        self.cfg.vocab_size = self.VOCAB_SIZE
+
+        # Load layers: Resident core on GPU, L2..L25 expert columns in Host RAM
+        perms = delta_ckpt["perms"]
+        layer_deltas = delta_ckpt["layers_l2_25"]
+        self.layers = []
+        self.ram_cols: list[list[Optional[tuple]]] = [[None] * self.n_routed_layers for _ in range(self.E_ROUTED)]
+
+        for li in range(self.N_LAYERS):
+            p = f"model.layers.{li}"
+            ld = {
+                "in_ln": get_t(f"{p}.input_layernorm.weight").to(device=device, dtype=torch.float32),
+                "post_ln": get_t(f"{p}.post_attention_layernorm.weight").to(device=device, dtype=torch.float32),
+                "kv_a_ln": get_t(f"{p}.self_attn.kv_a_layernorm.weight").to(device=device, dtype=torch.float32),
+                "q_proj": get_q4_gpu(f"{p}.self_attn.q_proj"),
+                "kv_a_proj": get_q4_gpu(f"{p}.self_attn.kv_a_proj_with_mqa"),
+                "kv_b_proj": get_q4_gpu(f"{p}.self_attn.kv_b_proj"),
+                "o_proj": get_q4_gpu(f"{p}.self_attn.o_proj"),
+            }
+            if li == 0:
+                ld["mlp_gate"] = get_q4_gpu(f"{p}.mlp.gate_proj")
+                ld["mlp_up"] = get_q4_gpu(f"{p}.mlp.up_proj")
+                ld["mlp_down"] = get_q4_gpu(f"{p}.mlp.down_proj")
+            else:
+                gw_f = get_t(f"{p}.mlp.gate.weight").to(dtype=torch.float32)
+                gb_f = get_t(f"{p}.mlp.gate.e_score_correction_bias").to(dtype=torch.float32)
+                ld["sh_gate"] = get_q4_gpu(f"{p}.mlp.shared_experts.gate_proj")
+                ld["sh_up"] = get_q4_gpu(f"{p}.mlp.shared_experts.up_proj")
+                ld["sh_down"] = get_q4_gpu(f"{p}.mlp.shared_experts.down_proj")
+
+                if self.res_start <= li < self.res_end:
+                    slot = li - self.res_start
+                    perm = torch.tensor(perms[slot], dtype=torch.long)
+                    orig_gw = gw_f[perm]
+                    gb_p = gb_f[perm]
+                    dl = layer_deltas[slot]
+                    trained_gw = orig_gw + dl["router_delta"].float()
+                    ld["orig_gate_w"] = orig_gw.to(device)
+                    ld["gate_w"] = trained_gw.to(device)
+                    ld["gate_bias"] = gb_p.to(device)
+                    ld["tau"] = float(math.exp(float(dl["log_temp"])))
+                    ld["gain"] = float(dl["out_gain"])
+                    ld["slot"] = slot
+
+                    # Store all 64 pre-permuted packed Q4 experts in Host RAM (column-major)
+                    eg_w = get_t(f"{p}.mlp.switch_mlp.gate_proj.weight")[perm].contiguous()
+                    eg_s = get_t(f"{p}.mlp.switch_mlp.gate_proj.scales")[perm].contiguous()
+                    eg_b = get_t(f"{p}.mlp.switch_mlp.gate_proj.biases")[perm].contiguous()
+                    eu_w = get_t(f"{p}.mlp.switch_mlp.up_proj.weight")[perm].contiguous()
+                    eu_s = get_t(f"{p}.mlp.switch_mlp.up_proj.scales")[perm].contiguous()
+                    eu_b = get_t(f"{p}.mlp.switch_mlp.up_proj.biases")[perm].contiguous()
+                    ed_w = get_t(f"{p}.mlp.switch_mlp.down_proj.weight")[perm].contiguous()
+                    ed_s = get_t(f"{p}.mlp.switch_mlp.down_proj.scales")[perm].contiguous()
+                    ed_b = get_t(f"{p}.mlp.switch_mlp.down_proj.biases")[perm].contiguous()
+                    for c in range(self.E_ROUTED):
+                        self.ram_cols[c][slot] = (
+                            eg_w[c].clone(), eg_s[c].clone(), eg_b[c].clone(),
+                            eu_w[c].clone(), eu_s[c].clone(), eu_b[c].clone(),
+                            ed_w[c].clone(), ed_s[c].clone(), ed_b[c].clone(),
+                        )
+                    del eg_w, eg_s, eg_b, eu_w, eu_s, eu_b, ed_w, ed_s, ed_b
+                else:
+                    # Resident full-64 MoE layers (L1 and L26) kept packed Q4 on GPU
+                    ld["gate_w"] = gw_f.to(device)
+                    ld["gate_bias"] = gb_f.to(device)
+                    ld["tau"] = 1.0
+                    ld["gain"] = 1.0
+                    ld["slot"] = None
+                    ld["eg"] = get_q4_gpu(f"{p}.mlp.switch_mlp.gate_proj")
+                    ld["eu"] = get_q4_gpu(f"{p}.mlp.switch_mlp.up_proj")
+                    ld["ed"] = get_q4_gpu(f"{p}.mlp.switch_mlp.down_proj")
+            self.layers.append(ld)
+
+        handles.clear()
+        del handles
+        gc.collect()
+
+        # CoarseRouter & SwitchGateHead on GPU
+        self.coarse_router = _MoonlightCoarseRouter(self.D_MODEL, self.E_ROUTED, n_pinned=self.n_pinned).to(device)
+        self.coarse_router.load_state_dict(
+            {k: (v.float() if v.is_floating_point() else v) for k, v in delta_ckpt["coarse_router"].items()},
+            strict=True,
+        )
+        self.coarse_router.eval()
+
+        self.switch_head: Optional[_MoonlightSwitchGateHead] = None
+        self.switch_enabled = False
+        self.switch_threshold = 0.50
+        if "switch_head" in delta_ckpt and delta_ckpt["switch_head"] is not None:
+            k_dyn = 32 - self.n_pinned
+            self.switch_head = _MoonlightSwitchGateHead(self.D_MODEL, k_dyn=k_dyn).to(device)
+            self.switch_head.load_state_dict(delta_ckpt["switch_head"], strict=True)
+            self.switch_head.eval()
+            self.switch_enabled = True
+
+        # GPU Vertical Column Cache (capped for 8 GB RTX 4060 with desktop/CUDA headroom)
+        if device.type == "cuda":
+            total_vram_gb = torch.cuda.get_device_properties(device).total_memory / (1024 ** 3)
+            self.max_vram_cols = 36 if total_vram_gb <= 10.5 else 64
+        else:
+            self.max_vram_cols = 64
+        self.gpu_cols: dict[int, list[tuple]] = {}
+        self._last_swap_ms = 0.0
+        # Pre-warm pinned columns onto GPU
+        if self.pinned_cols:
+            self._ensure_cols_on_gpu(self.pinned_cols)
+
+    def _dequant_q4(self, w_u32: torch.Tensor, scales: torch.Tensor, biases: torch.Tensor, out_dtype=None) -> torch.Tensor:
+        dt = self.model_dtype if out_dtype is None else out_dtype
+        wi = w_u32.view(torch.int32)
+        nib = (wi.unsqueeze(-1) >> self._shifts) & 0xF
+        orig_lead = wi.shape[:-1]
+        in_dim = wi.shape[-1] * 8
+        nib = nib.reshape(*orig_lead, in_dim // 64, 64).to(scales.dtype)
+        out = nib * scales.unsqueeze(-1) + biases.unsqueeze(-1)
+        return out.reshape(*orig_lead, in_dim).to(dt)
+
+    def _q4_linear(self, x: torch.Tensor, q4: tuple[torch.Tensor, torch.Tensor, torch.Tensor]) -> torch.Tensor:
+        w = self._dequant_q4(q4[0], q4[1], q4[2], out_dtype=x.dtype)
+        return F.linear(x, w)
+
+    def _rms_norm(self, x: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
+        xf = x.float()
+        xf = xf * torch.rsqrt(xf.pow(2).mean(dim=-1, keepdim=True) + self.RMS_EPS)
+        return (xf * weight).to(x.dtype)
+
+    def _apply_rope(self, q_pe: torch.Tensor, k_pe: torch.Tensor, pos: int):
+        b, hq, s, d = q_pe.shape
+        c = self.rope_cos[pos : pos + s].unsqueeze(0).unsqueeze(0)
+        sn = self.rope_sin[pos : pos + s].unsqueeze(0).unsqueeze(0)
+        q_r = q_pe.float().view(b, hq, s, d // 2, 2).transpose(4, 3).reshape(b, hq, s, d)
+        k_r = k_pe.float().view(b, k_pe.shape[1], s, d // 2, 2).transpose(4, 3).reshape(b, k_pe.shape[1], s, d)
+        q_rot = torch.cat((-q_r[..., d // 2 :], q_r[..., : d // 2]), dim=-1)
+        k_rot = torch.cat((-k_r[..., d // 2 :], k_r[..., : d // 2]), dim=-1)
+        return ((q_r * c) + (q_rot * sn)).to(q_pe.dtype), ((k_r * c) + (k_rot * sn)).to(k_pe.dtype)
+
+    def _ensure_cols_on_gpu(self, col_ids: list[int]) -> float:
+        want = [int(c) for c in col_ids]
+        want_set = set(want)
+        # Keep only up to max_vram_cols in GPU cache (never OOM at /m 64)
+        to_load = [c for c in want if c not in self.gpu_cols]
+        if not to_load:
+            return 0.0
+        target_missing = to_load[: self.max_vram_cols]
+        evicted = False
+        if len(self.gpu_cols) + len(target_missing) > self.max_vram_cols:
+            drop_candidates = [c for c in list(self.gpu_cols.keys()) if c not in want_set]
+            # Never evict pinned columns unless necessary
+            drop_candidates.sort(key=lambda c: (c in self.pinned_cols, c))
+            for c in drop_candidates:
+                if len(self.gpu_cols) + len(target_missing) <= self.max_vram_cols:
+                    break
+                del self.gpu_cols[c]
+                evicted = True
+        if evicted and self.device.type == "cuda":
+            torch.cuda.empty_cache()
+
+        room = max(0, self.max_vram_cols - len(self.gpu_cols))
+        actual_load = target_missing[:room]
+        if not actual_load:
+            return 0.0
+
+        t0 = time.perf_counter()
+        for c in actual_load:
+            ram_slots = self.ram_cols[c]
+            gpu_slots = []
+            for tup in ram_slots:
+                gpu_slots.append(tuple(t.to(self.device, non_blocking=True) for t in tup))
+            self.gpu_cols[c] = gpu_slots
+        if self.device.type == "cuda":
+            torch.cuda.synchronize()
+        return (time.perf_counter() - t0) * 1000.0
+
+    def _embed(self, idx: torch.Tensor) -> torch.Tensor:
+        flat = idx.reshape(-1).cpu()
+        emb = self._dequant_q4(
+            self.emb_w[flat].to(self.device),
+            self.emb_s[flat].to(self.device),
+            self.emb_b[flat].to(self.device),
+            out_dtype=self.model_dtype,
+        )
+        return emb.view(*idx.shape, self.D_MODEL)
+
+    def _lm_head_last(self, h_last: torch.Tensor) -> torch.Tensor:
+        hn = self._rms_norm(h_last, self.final_norm)
+        B, D = hn.shape[0], hn.shape[-1]
+        out = torch.empty((B, self.VOCAB_SIZE), dtype=torch.float32, device=self.device)
+        lw, ls, lb = self.lm_head
+        chunk = 16384
+        for v0 in range(0, self.VOCAB_SIZE, chunk):
+            v1 = min(v0 + chunk, self.VOCAB_SIZE)
+            wc = self._dequant_q4(lw[v0:v1], ls[v0:v1], lb[v0:v1], out_dtype=hn.dtype)
+            out[:, v0:v1] = F.linear(hn, wc).float()
+        return out
+
+    def _gather_expert_q4_tuple(self, ld: dict, e_ids: list[int]):
+        slot = ld["slot"]
+        if slot is None:
+            it = torch.tensor(e_ids, dtype=torch.long, device=self.device)
+            return (
+                ld["eg"][0].view(torch.int32)[it], ld["eg"][1][it], ld["eg"][2][it],
+                ld["eu"][0].view(torch.int32)[it], ld["eu"][1][it], ld["eu"][2][it],
+                ld["ed"][0].view(torch.int32)[it], ld["ed"][1][it], ld["ed"][2][it],
+            )
+        tups = []
+        for e in e_ids:
+            g = self.gpu_cols.get(e)
+            if g is not None:
+                tups.append(g[slot])
+            else:
+                tups.append(tuple(t.to(self.device) for t in self.ram_cols[e][slot]))
+        return tuple(torch.stack([tp[j] for tp in tups], dim=0) for j in range(9))
+
+    def _run_moe_ffn(self, x: torch.Tensor, ld: dict, allowed_mask: Optional[torch.Tensor], bypass_teacher: bool):
+        # x: [BT, D]
+        N_tok, D = x.shape
+        sh = F.silu(self._q4_linear(x, ld["sh_gate"])) * self._q4_linear(x, ld["sh_up"])
+        y_shared = self._q4_linear(sh, ld["sh_down"])
+
+        slot = ld["slot"]
+        use_teacher = (slot is None) or bypass_teacher
+        gw = ld["orig_gate_w"] if (slot is not None and use_teacher) else ld["gate_w"]
+        tau = 1.0 if use_teacher else ld["tau"]
+        gain = 1.0 if use_teacher else ld["gain"]
+
+        scores = (F.linear(x.float(), gw) / tau).sigmoid()
+        scores_choice = scores + ld["gate_bias"].unsqueeze(0)
+        if allowed_mask is not None and slot is not None:
+            m = allowed_mask.unsqueeze(0) if allowed_mask.dim() == 1 else allowed_mask
+            if m.size(0) == 1:
+                scores_choice = scores_choice.masked_fill(~m.expand(N_tok, -1), -1e9)
+            else:
+                scores_choice = scores_choice.masked_fill(~m.repeat_interleave(N_tok // m.size(0), dim=0), -1e9)
+
+        _, topk_idx = torch.topk(scores_choice, k=self.K_ACTIVE, dim=-1, sorted=False)
+        topk_w = scores.gather(1, topk_idx)
+        topk_w = (topk_w / (topk_w.sum(dim=-1, keepdim=True) + 1e-20)) * self.ROUTED_SCALE * gain
+        topk_w = topk_w.to(x.dtype)
+
+        if N_tok == 1:
+            e_ids = topk_idx[0].tolist()
+            gw_q, gs_q, gb_q, uw_q, us_q, ub_q, dw_q, ds_q, db_q = self._gather_expert_q4_tuple(ld, e_ids)
+            wg = self._dequant_q4(gw_q, gs_q, gb_q, out_dtype=x.dtype)  # [6, 1408, 2048]
+            wu = self._dequant_q4(uw_q, us_q, ub_q, out_dtype=x.dtype)  # [6, 1408, 2048]
+            wd = self._dequant_q4(dw_q, ds_q, db_q, out_dtype=x.dtype)  # [6, 2048, 1408]
+            x_e = x[0]
+            g_out = F.silu(torch.einsum("eod,d->eo", wg, x_e))
+            u_out = torch.einsum("eod,d->eo", wu, x_e)
+            h_e = g_out * u_out
+            d_out = torch.einsum("edo,eo->ed", wd, h_e)
+            y_routed = (topk_w[0].unsqueeze(-1) * d_out).sum(dim=0, keepdim=True)
+        else:
+            y_routed = torch.zeros_like(x)
+            active_e = torch.unique(topk_idx).tolist()
+            # Batch-dequantize active experts in groups of 8 to keep transient VRAM small
+            for b0 in range(0, len(active_e), 8):
+                chunk_e = active_e[b0 : b0 + 8]
+                gw_q, gs_q, gb_q, uw_q, us_q, ub_q, dw_q, ds_q, db_q = self._gather_expert_q4_tuple(ld, chunk_e)
+                wg = self._dequant_q4(gw_q, gs_q, gb_q, out_dtype=x.dtype)
+                wu = self._dequant_q4(uw_q, us_q, ub_q, out_dtype=x.dtype)
+                wd = self._dequant_q4(dw_q, ds_q, db_q, out_dtype=x.dtype)
+                for j, e in enumerate(chunk_e):
+                    t_idx, k_pos = torch.where(topk_idx == e)
+                    if t_idx.numel() == 0:
+                        continue
+                    xt = x[t_idx]
+                    ht = F.silu(F.linear(xt, wg[j])) * F.linear(xt, wu[j])
+                    yt = F.linear(ht, wd[j]) * topk_w[t_idx, k_pos].unsqueeze(-1)
+                    y_routed.index_add_(0, t_idx, yt)
+
+        return y_routed + y_shared
+
+    def _run_layer(self, h: torch.Tensor, li: int, pos: int, kv_cache: list, allowed_mask: Optional[torch.Tensor], bypass_teacher: bool):
+        ld = self.layers[li]
+        B, T, D = h.shape
+        hn = self._rms_norm(h, ld["in_ln"])
+        q = self._q4_linear(hn, ld["q_proj"]).view(B, T, self.N_HEADS, self.Q_HEAD_DIM).transpose(1, 2)
+        q_nope, q_pe = torch.split(q, [self.QK_NOPE_DIM, self.QK_ROPE_DIM], dim=-1)
+
+        ckv = self._q4_linear(hn, ld["kv_a_proj"])
+        compressed_kv, k_pe = torch.split(ckv, [self.KV_LORA_RANK, self.QK_ROPE_DIM], dim=-1)
+        k_pe = k_pe.view(B, T, 1, self.QK_ROPE_DIM).transpose(1, 2)
+        kv_norm = self._rms_norm(compressed_kv, ld["kv_a_ln"])
+        kv = self._q4_linear(kv_norm, ld["kv_b_proj"]).view(B, T, self.N_HEADS, self.QK_NOPE_DIM + self.V_HEAD_DIM).transpose(1, 2)
+        k_nope, v_states = torch.split(kv, [self.QK_NOPE_DIM, self.V_HEAD_DIM], dim=-1)
+
+        q_pe, k_pe = self._apply_rope(q_pe, k_pe, pos)
+        k_new = torch.cat([k_nope, k_pe.expand(B, self.N_HEADS, T, self.QK_ROPE_DIM)], dim=-1)
+        q_full = torch.cat([q_nope, q_pe], dim=-1)
+
+        if kv_cache[li] is None:
+            k_all, v_all = k_new, v_states
+        else:
+            k_prev, v_prev = kv_cache[li]
+            k_all = torch.cat([k_prev, k_new], dim=2)
+            v_all = torch.cat([v_prev, v_states], dim=2)
+        kv_cache[li] = (k_all, v_all)
+
+        attn_out = F.scaled_dot_product_attention(
+            q_full, k_all, v_all, is_causal=(T > 1), scale=(self.Q_HEAD_DIM ** -0.5)
+        )
+        attn_out = attn_out.transpose(1, 2).contiguous().view(B, T, self.N_HEADS * self.V_HEAD_DIM)
+        h_attn = h + self._q4_linear(attn_out, ld["o_proj"])
+        hn2 = self._rms_norm(h_attn, ld["post_ln"])
+
+        if li == 0:
+            g = F.silu(self._q4_linear(hn2, ld["mlp_gate"])) * self._q4_linear(hn2, ld["mlp_up"])
+            return h_attn + self._q4_linear(g, ld["mlp_down"])
+
+        y = self._run_moe_ffn(hn2.reshape(-1, D), ld, allowed_mask, bypass_teacher)
+        return h_attn + y.view(B, T, D)
+
+    @torch.no_grad()
+    def route_only(self, idx: torch.Tensor, prefix_lens: torch.Tensor):
+        h = self._embed(idx)
+        kv_tmp = [None] * self.res_start
+        for li in range(self.res_start):
+            h = self._run_layer(h, li, 0, kv_tmp, allowed_mask=None, bypass_teacher=True)
+        return self.coarse_router.route(h, prefix_lens, top_m=self.top_m)
+
+    @torch.no_grad()
+    def prefill(self, idx: torch.Tensor, allowed_columns: Optional[torch.Tensor] = None):
+        h = self._embed(idx)
+        kv_cache = [None] * self.N_LAYERS
+        for li in range(self.res_start):
+            h = self._run_layer(h, li, 0, kv_cache, allowed_mask=None, bypass_teacher=True)
+
+        l1_h = h
+        B, T, _ = l1_h.shape
+        prefix_lens = torch.full((B,), T, dtype=torch.long, device=self.device)
+        top_cols, top_probs, col_mask, _ = self.coarse_router.route(
+            l1_h, prefix_lens, top_m=self.top_m, allowed_columns=allowed_columns
+        )
+        bypass_teacher = (allowed_columns is None) and (self.top_m >= self.E_ROUTED)
+        swap_ms = self._ensure_cols_on_gpu(top_cols[0].tolist()) if not bypass_teacher else 0.0
+        self._last_swap_ms = swap_ms
+
+        for li in range(self.res_start, self.res_end):
+            h = self._run_layer(h, li, 0, kv_cache, allowed_mask=(None if bypass_teacher else col_mask), bypass_teacher=bypass_teacher)
+        for li in range(self.res_end, self.N_LAYERS):
+            h = self._run_layer(h, li, 0, kv_cache, allowed_mask=None, bypass_teacher=True)
+
+        logits_last = self._lm_head_last(h[:, -1, :])
+        vram_gb = (torch.cuda.memory_allocated(self.device) / (1024 ** 3)) if self.device.type == "cuda" else 0.0
+        state = {
+            "kv": kv_cache,
+            "pos": T,
+            "coarse_idx": top_cols,
+            "coarse_w": top_probs,
+            "col_mask": col_mask,
+            "allowed_columns": allowed_columns,
+            "bypass_teacher": bypass_teacher,
+            "l1_win": l1_h[:, -16:, :].clone(),
+            "swaps": 0,
+            "last_swap_delta": 0,
+            "last_gate_p": 0.0,
+            "just_swapped": False,
+            "swap_ms": swap_ms,
+            "vram_gb": vram_gb,
+            "cache_cols": len(self.gpu_cols),
+            "max_cache_cols": self.max_vram_cols,
+            "dec_step": 0,
+        }
+        return logits_last, state
+
+    @torch.no_grad()
+    def decode_step(self, next_tok: torch.Tensor, state: dict):
+        pos = state["pos"]
+        if pos >= self.cfg.max_seq_len:
+            return None
+        h = self._embed(next_tok)
+        kv_cache = state["kv"]
+        for li in range(self.res_start):
+            h = self._run_layer(h, li, pos, kv_cache, allowed_mask=None, bypass_teacher=True)
+
+        l1_win = torch.cat([state["l1_win"], h], dim=1)
+        if l1_win.size(1) > 16:
+            l1_win = l1_win[:, -16:, :]
+        state["l1_win"] = l1_win
+        state["dec_step"] += 1
+        state["just_swapped"] = False
+
+        # Live SwitchGate check every 8 decode tokens
+        if (
+            self.switch_head is not None
+            and self.switch_enabled
+            and state["allowed_columns"] is None
+            and not state["bypass_teacher"]
+            and state["dec_step"] % 8 == 0
+            and l1_win.size(1) >= 8
+        ):
+            pooled = self.coarse_router.pool_window(l1_win)
+            new_cols, new_mask, _, new_probs = self.coarse_router.forward_from_pooled(pooled, top_m=self.top_m)
+            gp = float(torch.sigmoid(self.switch_head(pooled, new_probs, state["col_mask"], self.coarse_router.pinned_mask))[0].item())
+            state["last_gate_p"] = gp
+            if gp >= self.switch_threshold:
+                old_set = set(state["coarse_idx"][0].tolist())
+                new_list = new_cols[0].tolist()
+                delta_c = len(set(new_list) - old_set)
+                if delta_c > 0:
+                    sw_ms = self._ensure_cols_on_gpu(new_list)
+                    state["col_mask"] = new_mask
+                    state["coarse_idx"] = new_cols
+                    state["coarse_w"] = new_probs.gather(1, new_cols)
+                    state["swaps"] += 1
+                    state["last_swap_delta"] = delta_c
+                    state["swap_ms"] += sw_ms
+                    state["just_swapped"] = True
+
+        bypass_teacher = state["bypass_teacher"]
+        col_mask = state["col_mask"]
+        for li in range(self.res_start, self.res_end):
+            h = self._run_layer(h, li, pos, kv_cache, allowed_mask=(None if bypass_teacher else col_mask), bypass_teacher=bypass_teacher)
+        for li in range(self.res_end, self.N_LAYERS):
+            h = self._run_layer(h, li, pos, kv_cache, allowed_mask=None, bypass_teacher=True)
+
+        state["pos"] = pos + 1
+        state["vram_gb"] = (torch.cuda.memory_allocated(self.device) / (1024 ** 3)) if self.device.type == "cuda" else 0.0
+        state["cache_cols"] = len(self.gpu_cols)
+        return self._lm_head_last(h[:, -1, :])
+
+    def param_stats(self, loaded_m: Optional[int] = None) -> tuple[int, int, int]:
+        m_load = loaded_m if loaded_m is not None else self.top_m
+        per_col = self.n_routed_layers * (3 * self.cfg.d_ff_expert * self.cfg.d_model)
+        total = 16_000_000_000
+        core = total - per_col * self.E_ROUTED
+        working = core + per_col * m_load
+        active = 3_000_000_000
+        return total, working, active
+
+
 def load_engine(ckpt_path: Path, tokenizer_path: Optional[str], device_arg: str, dtype_arg: str):
     if device_arg == "auto":
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -1299,7 +2009,22 @@ def load_engine(ckpt_path: Path, tokenizer_path: Optional[str], device_arg: str,
     t0 = time.perf_counter()
     raw = torch.load(ckpt_path, map_location="cpu", weights_only=False)
 
-    if isinstance(raw, dict) and (raw.get("granite_retrofit") or raw.get("granite_retrofit_v2") or raw.get("granite_retrofit_v3")):
+    is_moonlight = False
+    if isinstance(raw, dict) and raw.get("moonlight_retrofit_v1"):
+        model = Moonlight16BDoubleRouterInferenceAdapter(raw, device, model_dtype)
+        cfg = model.cfg
+        step = raw.get("steps", None)
+        is_sft = True
+        is_granite = False
+        is_moonlight = True
+        chat_format = {
+            "prefix": "<|im_system|>system<|im_middle|>You are a helpful assistant<|im_end|><|im_user|>user<|im_middle|>",
+            "mid": "<|im_end|><|im_assistant|>assistant<|im_middle|>",
+        }
+        tokenizer = _MoonlightTokenizerShim(model.snap_dir)
+        tok_path = model.snap_dir
+        load_s = time.perf_counter() - t0
+    elif isinstance(raw, dict) and (raw.get("granite_retrofit") or raw.get("granite_retrofit_v2") or raw.get("granite_retrofit_v3")):
         from transformers import AutoModelForCausalLM, AutoTokenizer
         base_id = raw["base_model_id"]
         hf_tok = AutoTokenizer.from_pretrained(base_id, local_files_only=True)
@@ -1341,7 +2066,7 @@ def load_engine(ckpt_path: Path, tokenizer_path: Optional[str], device_arg: str,
 
     t_cal = time.perf_counter()
     profiles, domain_top_cols = calibrate_expert_domains(model, tokenizer, device, amp_dtype, chat_format=chat_format)
-    if is_granite and getattr(model, "pinned_cols", None):
+    if (is_granite or is_moonlight) and getattr(model, "pinned_cols", None):
         for c in model.pinned_cols:
             if c in profiles:
                 profiles[c].display_label = "PINNED*"
@@ -1354,6 +2079,7 @@ def load_engine(ckpt_path: Path, tokenizer_path: Optional[str], device_arg: str,
         "step": step,
         "is_sft": is_sft,
         "is_granite": is_granite,
+        "is_moonlight": is_moonlight,
         "chat_format": chat_format,
         "tokenizer": tokenizer,
         "tok_path": tok_path,
@@ -1390,6 +2116,9 @@ def run_prompt(
     chat_fmt = eng.get("chat_format") if not raw_mode else None
 
     eos_id = tokenizer.token_to_id("<|endoftext|>")
+    stop_ids = getattr(tokenizer, "stop_token_ids", None)
+    if stop_ids is None:
+        stop_ids = {eos_id} if eos_id is not None else set()
     if chat_fmt:
         model_input_str = f"{chat_fmt['prefix']}{prompt.strip()}{chat_fmt['mid']}"
         display_prompt = ""  # In chat mode, show the clean assistant reply inside the Output box
@@ -1509,7 +2238,7 @@ def run_prompt(
             top_p=top_p,
             repetition_penalty=repetition_penalty,
         )
-        if eos_id is not None and next_id == eos_id:
+        if next_id in stop_ids:
             break
         gen_ids.append(next_id)
 
@@ -1555,10 +2284,14 @@ def run_prompt(
 
     total_p, res_p, act_p = model.param_stats(loaded_m=len(chosen_cols) if chosen_cols else None)
     sw_info = f" | sw={state.get('swaps', 0)}(g={state.get('last_gate_p', 0.0):.2f})" if getattr(model, "switch_head", None) is not None else ""
+    vram_info = (
+        f" | VRAM {state['vram_gb']:.2f}GB (cache {state['cache_cols']}/{state['max_cache_cols']}, swap {state['swap_ms']:.0f}ms)"
+        if "vram_gb" in state else ""
+    )
     stats_line = (
         f"⚡ {tps:5.1f} tok/s | prefill {prefill_ms:4.1f}ms | {len(gen_ids)} tok | "
         f"loaded {res_p/1e6:.1f}M ({len(chosen_cols)}/{cfg.num_experts}) | active {act_p/1e6:.1f}M | "
-        f"{mode_tag}{sw_info} | T={temperature:g} rep={repetition_penalty:g}"
+        f"{mode_tag}{sw_info}{vram_info} | T={temperature:g} rep={repetition_penalty:g}"
     )
     print(f"{ANSI_DIM}{stats_line}{ANSI_RESET}\n" if use_color else f"{stats_line}\n")
 
@@ -1569,7 +2302,7 @@ def print_expert_atlas(eng: dict, use_color: bool = True):
     for p in profiles.values():
         by_dom.setdefault(p.primary_domain, []).append(p)
 
-    print("\n=== Calibrated Vertical Expert Atlas (32 Columns) ===")
+    print(f"\n=== Calibrated Vertical Expert Atlas ({len(profiles)} Columns) ===")
     for dom in DOMAIN_ORDER:
         cols = sorted(by_dom.get(dom, []), key=lambda x: -x.confidence)
         tag = f"{DOMAIN_ANSI[dom]}{ANSI_BOLD}{dom:<8s}{ANSI_RESET}" if use_color else f"{dom:<8s}"
@@ -1581,7 +2314,11 @@ def print_expert_atlas(eng: dict, use_color: bool = True):
 def print_banner(eng: dict, ckpt_path: Path, use_color: bool):
     cfg: ScaleConfig = eng["cfg"]
     total_p, res_p, act_p = eng["model"].param_stats()
-    if eng.get("is_granite"):
+    if eng.get("is_moonlight"):
+        n_pin = len(getattr(eng["model"], "pinned_cols", []))
+        step_str = f"Q4 Pure Router-Only (100% frozen, {n_pin} pinned)"
+        mode_lbl = f"Moonlight-16B-A3B-Instruct Q4 (L{eng['model'].res_start}..{eng['model'].res_end-1} M={cfg.coarse_top_m}/{cfg.num_experts}, RAM->VRAM)"
+    elif eng.get("is_granite"):
         n_pin = len(getattr(eng["model"], "pinned_cols", []))
         if getattr(eng["model"], "is_v3", False):
             tag_r = f"v3 Router-Only (frozen experts, {n_pin} pinned) {eng['step']} steps"
@@ -1631,6 +2368,7 @@ def main():
     ap.add_argument("--prune", type=str, default=None, help="Lock model to Top-8 columns of one domain (EN_EDU|RU|CODE|MATH|MEDICAL|LEGAL)")
     ap.add_argument("--no-stream", action="store_true")
     ap.add_argument("--plain", action="store_true", help="Disable ANSI colors")
+    ap.add_argument("--raw", action="store_true", help="Use raw completion mode instead of chat template")
     ap.add_argument("--seed", type=int, default=None)
     args = ap.parse_args()
 
@@ -1654,7 +2392,7 @@ def main():
                 eng, p,
                 max_new_tokens=args.max_tokens, temperature=args.temp,
                 top_k=args.top_k, top_p=args.top_p, repetition_penalty=args.rep,
-                prune_domain=prune_dom, stream=not args.no_stream, use_color=use_color,
+                prune_domain=prune_dom, raw_mode=args.raw, stream=not args.no_stream, use_color=use_color,
             )
         return
 
@@ -1663,7 +2401,7 @@ def main():
             eng, args.prompt,
             max_new_tokens=args.max_tokens, temperature=args.temp,
             top_k=args.top_k, top_p=args.top_p, repetition_penalty=args.rep,
-            prune_domain=prune_dom, stream=not args.no_stream, use_color=use_color,
+            prune_domain=prune_dom, raw_mode=args.raw, stream=not args.no_stream, use_color=use_color,
         )
         return
 
@@ -1671,7 +2409,7 @@ def main():
     temp, top_k, top_p, rep, max_tok = args.temp, args.top_k, args.top_p, args.rep, args.max_tokens
     prune_strict = False
     drop_dom: Optional[str] = None
-    raw_mode = False
+    raw_mode = args.raw
     while True:
         try:
             if prune_dom:
@@ -1754,7 +2492,7 @@ def main():
             if len(parts) < 2 or parts[1].lower() in ("off", "none", "all"):
                 prune_dom = None
                 prune_strict = False
-                print("  pruning disabled (all 32 vertical columns available)\n")
+                print(f"  pruning disabled (all {eng['cfg'].num_experts} vertical columns available)\n")
             else:
                 cand = parts[1].upper()
                 if cand in DOMAIN_ORDER:
@@ -1774,7 +2512,7 @@ def main():
             parts = text.split()
             if len(parts) < 2 or parts[1].lower() in ("off", "none", "all"):
                 drop_dom = None
-                print("  drop disabled (all 32 vertical columns available)\n")
+                print(f"  drop disabled (all {eng['cfg'].num_experts} vertical columns available)\n")
             else:
                 cand = parts[1].upper()
                 if cand in DOMAIN_ORDER:

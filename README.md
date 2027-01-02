@@ -6,7 +6,7 @@
 
 ### Key Highlights
 - **270M / 2.50B-Token Scale-Up (6 domains):** Reached **Val PPL `15.41`** (`32/32` alive, `purity = 0.679`) with **lossless −75% domain pruning (`−0.09%` avg PPL Δ)** vs **`+33.8%` to `+155.9%`** anti-pruning degradation (`results_2.5b/`).
-- **Token-MoE → DoubleRouter Retrofit & Real 10T-Token MoE Stress-Test:** Unsupervised **Hungarian Vertical Alignment** (`0` steps, `ΔPPL = 0.000`) + **Self-Distillation** converts our 50M `Token-MoE` into a `DoubleRouter (M=8/32)` with only **`+4.5%` PPL gap under strict `PURE-KL (0% CE)`** (`retrofit_moe.py`). On a real 10T-token open-weights MoE (`ibm-granite/granite-3.1-1b-a400m-base`, 24 MoE layers, no shared expert), **Per-Layer Energy Pinning** (`w · ||out||₂`) catches Granite's `64.8×` massive-activation super-expert (`L05 E04`, whose removal alone spikes PPL `52.4×`), cutting **v3 Pure Router-Only (`100%` frozen experts, `6.02 MB` delta)** Step-0 `M=16` PPL to `6.54` and reaching **`M=16: 5.87 (+66.7%)`**, **`M=20: 4.81 (+36.4%)`**, **`M=24: 4.23 (+20.0%)`**, and **`M=32: 3.52 (0.0% forgetting)`** in 300 steps of `0% CE` online Full-Vocab KL + Directional Layer-Cosine distillation (`retrofit_real_moe.py`, `retrofit_granite_distill.py`, `retrofit_granite_v2.py`, `retrofit_granite_v3.py`, `results_real_moe_v3/`).
+- **Token-MoE → DoubleRouter Retrofit & Real Open-Weights MoE Stress-Tests (`1.3B` & `16B`):** Unsupervised **Hungarian Vertical Alignment** (`0` steps, `ΔPPL = 0.000`) + **Self-Distillation** converts our 50M `Token-MoE` into a `DoubleRouter (M=8/32)` with only **`+4.5%` PPL gap under strict `PURE-KL (0% CE)`** (`retrofit_moe.py`). On **`ibm-granite/granite-3.1-1b-a400m-base`** (10T tokens, no shared expert), **v3 Pure Router-Only (`100%` frozen experts, `6.02 MB` delta)** reaches **`M=24: 4.23 (+20.0%)`**, **`M=16: 5.87 (+66.7%)`**, and **`M=32: 3.52 (0.0% forgetting)`** (`retrofit_granite_v3.py`, `results_real_moe_v3/`). Scaling to **`Moonlight-16B-A3B-Instruct` Q4** (`16B` total / `3B` active, **2 native shared experts**, MLA) via fused `F.grouped_mm` Pure Router-Only retrofit (**`15.8 MB` delta, `2.72 GB` training VRAM, `19.1 min`** on RTX 4060!) slashes the gap to **`M=48/64: 3.911 (+2.4%)`**, **`M=32/64: 4.640 (+21.5%)`**, and **`M=64/64: 3.818 (+0.0%)`**, nails **5/5 live factual prompts**, closes **84% of the gap to Oracle** via `SwitchGateHead`, and runs **live in `infer.py` inside `4.86–5.32 GB` VRAM** on an 8 GB RTX 4060 with real `RAM → VRAM` vertical-column swapping (`retrofit_moonlight_audit.py`, `retrofit_moonlight_router.py`, `results_moonlight/`).
 - **6-Domain Chat SFT + One-File `infer.py`:** SFT drops assistant PPL from **`11.17 → 6.44`** in 41 min on a single 8 GB RTX 4060 while preserving vertical specialization (**`+213.4%` RU anti-pruning**), exhibiting emergent **compositional routing** (`CODE:5 + RU:3`, `RU:6 + MATH:2`), and running at **`50–66 tok/s`** with a live Terminal Expert HUD (`infer.py`).
 - **Orthogonal Attention Compatibility (`GQA + SWA`):** Verified with Grouped-Query + Sliding-Window Attention (`fast_double_router.py`) without breaking vertical domain specialization.
 - **Multilingual On-Device Translation Pilot (`DoubleRouter-MT`, 4 langs / 6 directions):** Distilled `facebook/nllb-200-3.3B` (via 1-time offline Top-16 Logit-KL + SeqKD, pruned 32K vocab) into a `100.9M` Encoder-Decoder (`6 Enc + 3 Dec` GQA+RoPE) that spontaneously partitions all `16/16` columns by **target language** (`purity = 0.667`), physically prunes **−75% routed weights (`100.9M → 51.3M`, `49 MB` INT8)** with only **`−0.11 BLEU`** on full `FLORES-200 devtest` (`18.76 → 18.65`, while `WORST-4` collapses to `2.71`), and runs at **`97.1 tok/s` FP32 / `267.1 tok/s` INT8** on 4 CPU threads. Against iso-active `Dense-Small (41.8M)` at `47.5M` tokens, `DoubleRouter-MT` wins **3/3 multi-target `EN→X` directions (`+0.53 BLEU` avg)** while trailing on shared-target `X→EN` (`−0.80 BLEU`), yielding an honest overall tie (`18.76` vs `18.90`) that pinpoints the data/language-count threshold needed for MoE capacity to dominate (`mt/`, `results_mt/`).
@@ -153,6 +153,36 @@ To test whether Hungarian Vertical Alignment generalizes beyond 50M models, we e
 
 ![Granite-3.1 v3 3-Panel Column & SwitchGate Heatmap](results_real_moe_v3/granite_3.1_v3_3panel_heatmap.png)
 
+6. **Scaling to a 16B Native Shared-Expert MoE: `Moonlight-16B-A3B-Instruct` (Q4 on 8 GB RTX 4060) ([`retrofit_moonlight_audit.py`](retrofit_moonlight_audit.py), [`retrofit_moonlight_router.py`](retrofit_moonlight_router.py), `19.1 min`, `2.72 GB` training VRAM, `15.8 MB` delta):**
+   - **Why Native Shared Experts + `F.grouped_mm` Change Everything:** Unlike Granite-3.1 (no shared expert, `64.8×` super-expert outlier), `Moonlight-16B-A3B-Instruct` (`27` layers: `L0` Dense + `26` MoE, `E=64, K=6`, MLA attention, **`2` native shared experts**) shows a much gentler max norm ratio (`12.0×` at `L3`). Loading `L0, L1, L26` resident and vertically routing `L2..L25` (`24` layers, `S=4` Energy-Pinned + `60` Centered-Hungarian columns; cross-layer cosine **`0.0200 → 0.5751`** raw centered / `0.5186` `Pin4+CentH`) keeps **100% of 16B weights frozen**. Using a single MLX-Q4 → BF16 dequant per layer + fused **`F.grouped_mm`** on Tensor Cores, sequential layer-by-layer FineRouter distillation across all `24` routed layers (`220` steps/layer, `24/24` monotonic `KEEP`) finishes in **6.37 min** (`19.1 min` end-to-end including audit, pruning, `SwitchGate`, and fact-check).
+   - **Warm-LRU Offloading Bottleneck at 16B Scale (`L1..L26`, `156` expert calls/tok, `55.42/64` avg unique experts):** `Cap=16` (`68.69%` hit, `48.84 misses/tok`), `Cap=24` (`81.18%`, `29.37 misses/tok`), `Cap=32` (`89.96%`, **`15.66 misses/tok`**), `Cap=48` (`98.21%`, **`2.80 misses/tok`**) — vs **`0.00` misses/tok** during decode for `DoubleRouter`.
+
+| Budget (`L2..L25` cols) | Zero-Shot Step-0 (0 steps) | **Trained Pure Router-Only** (`15.8 MB` delta) | Δ vs Teacher (`3.818`) | Per-Domain PPL (`en / ru / code / math / med / leg`) |
+| :--- | :---: | :---: | :---: | :---: |
+| **`M=64/64`** *(Teacher Bypass)* | `3.818` (`+0.0%`) | **`3.818`** | **`+0.0%`** *(exact)* | `3.05 / 4.93 / 2.81 / 2.06 / 2.77 / 12.81` |
+| **`M=48/64`** *(−25%)* | `3.947` (`+3.4%`) | **`3.911`** | **`+2.4%`** | `3.27 / 5.14 / 2.82 / 2.16 / 2.75* / 12.70*` |
+| **`M=32/64`** *(−50%, fits 8 GB VRAM!)* | `4.756` (`+24.6%`) | **`4.640`** | **`+21.5%`** | `4.29 / 6.08 / 2.96 / 2.63 / 3.08 / 15.94` |
+| `M=24/64` *(−62.5%)* | `5.895` (`+54.4%`) | `5.669` | `+48.5%` | `5.93 / 7.16 / 3.26 / 3.19 / 3.79 / 19.83` |
+| `M=16/64` *(−75%)* | `9.917` (`+159.7%`) | `9.463` | `+147.8%` | `11.55 / 9.63 / 4.02 / 4.74 / 8.46 / 40.00` |
+
+*\*At `M=48/64`, `medical` (`2.75` vs `2.77`) and `legal` (`12.70` vs `12.81`) slightly beat the untouched Teacher. Live fact-check: **5/5 nailed** at both `M=48` and `M=32` (`Paris`, `Au`, `Москва` [beating Teacher's `Санкт-Петербург`!], exact `mid = (left + right) // 2 / if arr[mid] ==`, and `42`).*
+
+   - **Static Domain Pruning (`M=32/64`, −50% routed weights):**
+
+| Domain | Teacher (`64/64`) | `DR M=32` | `BEST-32` | Δ `BEST-32` | `WORST-32` (Anti-Prune) |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **`code`** | 2.81 | 2.96 | **2.95** | **`−0.32%`** | `149.57` (**`+4,953%`**) |
+| **`math`** | 2.06 | 2.63 | **2.54** | **`−3.45%`** | `33.98` (**`+1,192%`**) |
+| **`legal`** | 12.81 | 15.94 | **15.92** | **`−0.14%`** | `176.69` (**`+1,008%`**) |
+| **`medical`** | 2.77 | 3.08 | **3.13** | `+1.61%` | `50.18` (**`+1,529%`**) |
+| **`ru_chat`** | 4.93 | 6.08 | **6.30** | `+3.57%` | `44,690.7` (**`+734,945%`**) |
+| `en_chat` *(generalist)* | 3.05 | 4.29 | 5.02 | `+16.95%` | `22.54` (`+425%`) |
+
+   - **Loss-Aware `SwitchGateHead` (`M=32/64`, `λ_io = 0.15`):** Zero false triggers across the entire `6×6` same-domain diagonal. **`Learned SwitchGate` (`Mix Cost 1.7725`)** triggers `Pure=1.4%`, `Trap=9.7%`, `Real=62.5% (PPL 8.39)` — beating `Static M=32` (`2.0692`), `Heuristic CoarseOOP>=0.50` (`1.9080`), and `Always Switch` (`1.8376`), closing **84% of the gap to Oracle (`1.7144`)**.
+
+![Moonlight-16B Unsupervised Hungarian Alignment](results_moonlight/moonlight_16b_hungarian_alignment.png)
+![Moonlight-16B v1 3-Panel Column & SwitchGate Heatmap](results_moonlight/moonlight_16b_v1_3panel_heatmap.png)
+
 ---
 
 ## 3. 6-Domain Chat SFT & Live Causal Pruning Demo
@@ -275,6 +305,10 @@ Zero repo dependencies (`torch`, `tokenizers`, stdlib). Auto-detects Base vs SFT
 # Interactive chat / completion with live Expert HUD
 python3 infer.py results_sft/economy_s_double_router_sft.pt
 
+# Live Moonlight-16B-A3B-Instruct Q4 inside 8 GB RTX 4060 VRAM (4.86-5.32 GB VRAM,
+# 2.8-3.0 tok/s eager Q4, real RAM->VRAM vertical-column swapping & SwitchGate):
+python3 infer.py results_moonlight/moonlight_16b_double_router_router_only.pt --temp 0.2
+
 # Or Granite-3.1 v3 Pure Router-Only (6 MB delta, 100% frozen experts, exact Teacher bypass at /m 32):
 python3 infer.py results_real_moe_v3/granite_3.1_double_router_v3_router_only.pt --temp 0.3 --rep 1.05
 
@@ -309,7 +343,8 @@ Every experiment in this repository has a ready-to-run Colab/Jupyter notebook:
 
 ## Repository Layout
 
-- `infer.py` — Standalone one-file BF16 inference engine with KV-cache, auto-calibrated Expert HUD, and live `/prune` & `/drop` (supports native Base/SFT DoubleRouter checkpoints and retrofitted Granite-3.1 deltas).
+- `infer.py` — Standalone one-file BF16/Q4 inference engine with KV-cache, auto-calibrated Expert HUD, and live `/prune` & `/drop` (supports native Base/SFT DoubleRouter checkpoints, Granite-3.1 deltas, and **16B `Moonlight-16B-A3B-Instruct` Q4** with real `RAM → VRAM` vertical-column swapping).
+- `retrofit_moonlight_audit.py` & `retrofit_moonlight_router.py` — **16B Native Shared-Expert MoE** zero-shot audit and high-GPU-utilization **`F.grouped_mm` Pure Router-Only** retrofit (`15.8 MB` delta, `100%` frozen experts, `results_moonlight/`).
 - `retrofit_moe.py` — Unsupervised Hungarian Vertical Alignment + Self-Distillation retrofit suite (`results_retrofit/`).
 - `retrofit_real_moe.py`, `retrofit_granite_distill.py`, `retrofit_granite_v2.py` & `retrofit_granite_v3.py` — Real 10T-token open-weights MoE alignment, v1 `PURE-KL` LoRA, v2 Pinned Super-Columns + `KL+CE`, and v3 Per-Layer Energy Pinning + **Pure Router-Only (`100%` frozen experts, `6.02 MB` delta)** on `Granite-3.1-1B-A400M` (`results_real_moe/`, `results_real_moe_v2/`, `results_real_moe_v3/`).
 - `model.py` & `fast_double_router.py` — Iso-FLOP `Dense`, `Token-MoE`, `DoubleRouter` (v4), and `GQA + SWA` compatible variant.
