@@ -39,58 +39,60 @@
     "dr_speedup_vs_lru75_x": 1.09
   },
   "nvme_raw": {
-    "seq_col_read_mbs": 2525.8,
-    "rand_expert_read_ms": 0.412,
-    "rand_expert_read_mbs": 11806.2,
-    "cache_dropped": true
+    "disk_path": "/home/lesh/Projects/DoubleRouterTransformer",
+    "seq_col_read_mbs": 540.4,
+    "rand_expert_read_ms": 17.034,
+    "rand_expert_read_mbs": 285.6,
+    "cache_dropped": true,
+    "n_disjoint_rand_reads": 40
   },
   "nvme_offload": {
-    "miss_penalty_ms": 1.411,
-    "token_moe_lru_50_tok_s": 16.43,
-    "token_moe_lru_50_ms_tok": 60.86,
-    "dr_speedup_vs_lru50_x": 1.57,
-    "token_moe_lru_75_tok_s": 23.41,
-    "token_moe_lru_75_ms_tok": 42.71,
-    "dr_speedup_vs_lru75_x": 1.1,
-    "dr_load_28cols_ms": 1949.0,
-    "dr_load_44cols_ms": 3062.7
+    "miss_penalty_ms": 18.033,
+    "token_moe_lru_50_tok_s": 3.11,
+    "token_moe_lru_50_ms_tok": 321.16,
+    "dr_speedup_vs_lru50_x": 8.29,
+    "token_moe_lru_75_tok_s": 11.2,
+    "token_moe_lru_75_ms_tok": 89.25,
+    "dr_speedup_vs_lru75_x": 2.3,
+    "dr_load_28cols_ms": 6704.6,
+    "dr_load_44cols_ms": 10535.8
   },
   "e2e_by_length": {
     "64": {
       "dr_m32_ram_tok_s": 20.41,
-      "dr_m32_nvme_tok_s": 14.45,
-      "dr_m48_nvme_tok_s": 11.55,
+      "dr_m32_nvme_tok_s": 6.97,
+      "dr_m48_nvme_tok_s": 4.92,
       "lru50_ram_tok_s": 17.43,
       "lru75_ram_tok_s": 23.73,
-      "lru50_nvme_tok_s": 16.43,
-      "lru75_nvme_tok_s": 23.41
+      "lru50_nvme_tok_s": 3.11,
+      "lru75_nvme_tok_s": 11.2
     },
     "128": {
       "dr_m32_ram_tok_s": 22.79,
-      "dr_m32_nvme_tok_s": 18.52,
-      "dr_m48_nvme_tok_s": 15.95,
+      "dr_m32_nvme_tok_s": 10.97,
+      "dr_m48_nvme_tok_s": 8.26,
       "lru50_ram_tok_s": 17.43,
       "lru75_ram_tok_s": 23.73,
-      "lru50_nvme_tok_s": 16.43,
-      "lru75_nvme_tok_s": 23.41
+      "lru50_nvme_tok_s": 3.11,
+      "lru75_nvme_tok_s": 11.2
     },
     "256": {
       "dr_m32_ram_tok_s": 24.2,
-      "dr_m32_nvme_tok_s": 21.56,
-      "dr_m48_nvme_tok_s": 19.71,
+      "dr_m32_nvme_tok_s": 15.4,
+      "dr_m48_nvme_tok_s": 12.51,
       "lru50_ram_tok_s": 17.43,
       "lru75_ram_tok_s": 23.73,
-      "lru50_nvme_tok_s": 16.43,
-      "lru75_nvme_tok_s": 23.41
+      "lru50_nvme_tok_s": 3.11,
+      "lru75_nvme_tok_s": 11.2
     },
     "512": {
       "dr_m32_ram_tok_s": 24.97,
-      "dr_m32_nvme_tok_s": 23.49,
-      "dr_m48_nvme_tok_s": 22.35,
+      "dr_m32_nvme_tok_s": 19.28,
+      "dr_m48_nvme_tok_s": 16.85,
       "lru50_ram_tok_s": 17.43,
       "lru75_ram_tok_s": 23.73,
-      "lru50_nvme_tok_s": 16.43,
-      "lru75_nvme_tok_s": 23.41
+      "lru50_nvme_tok_s": 3.11,
+      "lru75_nvme_tok_s": 11.2
     }
   }
 }

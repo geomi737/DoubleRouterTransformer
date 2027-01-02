@@ -144,29 +144,32 @@ def measure_pcie_transfers(m) -> dict:
 
 
 def measure_nvme_cold_reads(exp_bytes: int, col_bytes: int) -> dict:
-    """Real cold-cache SSD read measurement via posix_fadvise(DONTNEED)."""
-    tmp_path = Path("/tmp/dr_nvme_bench.bin")
+    """Real cold-cache physical SSD read measurement on /dev/sda2 (btrfs), NOT tmpfs /tmp."""
+    tmp_path = ROOT / ".ssd_bench_tmp.bin"
     file_size = 512 * 1024 * 1024  # 512 MB
     rng = random.Random(7)
     try:
-        # Write 512 MB dummy file
+        # Write 512 MB random data to physical disk
         with open(tmp_path, "wb") as f:
             chunk = os.urandom(16 * 1024 * 1024)
             for _ in range(file_size // len(chunk)):
                 f.write(chunk)
             f.flush()
             os.fsync(f.fileno())
+            if hasattr(os, "posix_fadvise") and hasattr(os, "POSIX_FADV_DONTNEED"):
+                os.posix_fadvise(f.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
 
         def drop_cache(fd: int):
             if hasattr(os, "posix_fadvise") and hasattr(os, "POSIX_FADV_DONTNEED"):
                 os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
 
-        # 1. Sequential contiguous column reads (DoubleRouter layout)
+        # 1. Sequential contiguous column reads (DoubleRouter layout, 4 disjoint chunks)
         seq_speeds = []
         with open(tmp_path, "rb", buffering=0) as f:
             drop_cache(f.fileno())
             for i in range(4):
                 off = i * col_bytes
+                f.seek(off)
                 t0 = time.perf_counter()
                 data = f.read(col_bytes)
                 dt = time.perf_counter() - t0
@@ -174,14 +177,16 @@ def measure_nvme_cold_reads(exp_bytes: int, col_bytes: int) -> dict:
                     seq_speeds.append((col_bytes / 1e6) / dt)
                 del data
 
-        # 2. Random per-expert 4.87 MB reads (Standard Token-MoE Warm-LRU miss layout)
-        n_rand = 40
-        max_off = (file_size - exp_bytes) // 4096
+        # 2. Random per-expert reads (strictly disjoint shuffled slots — zero page-cache hits!)
+        n_slots = file_size // exp_bytes
+        slots = list(range(n_slots))
+        rng.shuffle(slots)
+        rand_slots = slots[: min(40, n_slots)]
         rand_ms = []
         with open(tmp_path, "rb", buffering=0) as f:
             drop_cache(f.fileno())
-            for _ in range(n_rand):
-                off = rng.randint(0, max_off) * 4096
+            for sl in rand_slots:
+                off = sl * exp_bytes
                 t0 = time.perf_counter()
                 f.seek(off)
                 data = f.read(exp_bytes)
@@ -194,10 +199,12 @@ def measure_nvme_cold_reads(exp_bytes: int, col_bytes: int) -> dict:
         rand_exp_ms = float(np.median(rand_ms))
         rand_mbs = (exp_bytes / 1e6) / (rand_exp_ms / 1000.0)
         return {
+            "disk_path": str(ROOT),
             "seq_col_read_mbs": round(seq_mbs, 1),
             "rand_expert_read_ms": round(rand_exp_ms, 3),
             "rand_expert_read_mbs": round(rand_mbs, 1),
             "cache_dropped": hasattr(os, "POSIX_FADV_DONTNEED"),
+            "n_disjoint_rand_reads": len(rand_ms),
         }
     finally:
         if tmp_path.exists():
@@ -232,7 +239,7 @@ def make_3panel_chart(rep: dict, out_path: Path):
         rep["kernels"]["triton_w4a16_tok_s"],
     ]
     b1 = ax.bar(x - w / 2, pcie_vals, w, label="RAM → VRAM (PCIe)", color="#2563eb", alpha=0.92)
-    b2 = ax.bar(x + w / 2, nvme_vals, w, label="NVMe SSD → VRAM", color="#f97316", alpha=0.92)
+    b2 = ax.bar(x + w / 2, nvme_vals, w, label="Real SSD → VRAM", color="#f97316", alpha=0.92)
     for bar in list(b1) + list(b2):
         h = bar.get_height()
         ax.text(bar.get_x() + bar.get_width() / 2, h + 0.5, f"{h:.1f}", ha="center", va="bottom", fontsize=7.5, fontweight="bold")
@@ -258,10 +265,10 @@ def make_3panel_chart(rep: dict, out_path: Path):
     nvme_load48 = rep["nvme_offload"]["dr_load_44cols_ms"]
 
     ax.plot(L_vals, e2e_curve(pcie_load32, dr_dec), "-o", color="#1d4ed8", lw=2.2, ms=4, label=f"DR M=32 RAM→VRAM ({pcie_load32/1000:.2f}s load)")
-    ax.plot(L_vals, e2e_curve(nvme_load32, dr_dec), "-s", color="#ea580c", lw=2.2, ms=4, label=f"DR M=32 NVMe→VRAM ({nvme_load32/1000:.2f}s load)")
-    ax.plot(L_vals, e2e_curve(nvme_load48, dr_dec), "--^", color="#16a34a", lw=2.0, ms=4, label=f"DR M=48 NVMe→VRAM ({nvme_load48/1000:.2f}s load)")
+    ax.plot(L_vals, e2e_curve(nvme_load32, dr_dec), "-s", color="#ea580c", lw=2.2, ms=4, label=f"DR M=32 SSD→VRAM ({nvme_load32/1000:.2f}s load)")
+    ax.plot(L_vals, e2e_curve(nvme_load48, dr_dec), "--^", color="#16a34a", lw=2.0, ms=4, label=f"DR M=48 SSD→VRAM ({nvme_load48/1000:.2f}s load)")
     ax.axhline(rep["live_ram_to_vram"]["token_moe_lru_50_tok_s"], color="#60a5fa", ls=":", lw=1.8, label=f"Token-MoE LRU 50% RAM ({rep['live_ram_to_vram']['token_moe_lru_50_tok_s']:.1f} tok/s)")
-    ax.axhline(rep["nvme_offload"]["token_moe_lru_50_tok_s"], color="#fdba74", ls=":", lw=1.8, label=f"Token-MoE LRU 50% NVMe ({rep['nvme_offload']['token_moe_lru_50_tok_s']:.1f} tok/s)")
+    ax.axhline(rep["nvme_offload"]["token_moe_lru_50_tok_s"], color="#fdba74", ls=":", lw=1.8, label=f"Token-MoE LRU 50% SSD ({rep['nvme_offload']['token_moe_lru_50_tok_s']:.1f} tok/s)")
     ax.set_xlabel("Response Length (tokens)")
     ax.set_ylabel("Effective End-to-End tok/s")
     ax.set_title("B. E2E Speed incl. 1-Time Column Load")
@@ -272,8 +279,8 @@ def make_3panel_chart(rep: dict, out_path: Path):
     # Panel C: Quality (Val PPL) vs NVMe Decode Speed Pareto
     ax = axes[2]
     pts = [
-        ("Token-MoE LRU 50%\n(PPL 3.818, 15.66 miss)", rep["nvme_offload"]["token_moe_lru_50_tok_s"], 3.818, "#94a3b8", "s", (-105, -24)),
-        ("Token-MoE LRU 75%\n(PPL 3.818, 2.80 miss)", rep["nvme_offload"]["token_moe_lru_75_tok_s"], 3.818, "#64748b", "s", (-105, 18)),
+        ("Token-MoE LRU 50%\n(PPL 3.818, 15.66 miss)", rep["nvme_offload"]["token_moe_lru_50_tok_s"], 3.818, "#94a3b8", "s", (-16, -34)),
+        ("Token-MoE LRU 75%\n(PPL 3.818, 2.80 miss)", rep["nvme_offload"]["token_moe_lru_75_tok_s"], 3.818, "#64748b", "s", (-62, 18)),
         ("DoubleRouter M=48 (75%)\n(+2.4% PPL, 0 miss)", dr_dec, rep["quality"]["m48_ppl"], "#16a34a", "o", (-118, -32)),
         ("DoubleRouter M=32 (50%)\n(+21.5% PPL, 8GB VRAM)", dr_dec, rep["quality"]["m32_ppl"], "#2563eb", "o", (-128, 14)),
     ]
@@ -284,15 +291,15 @@ def make_3panel_chart(rep: dict, out_path: Path):
             fontsize=7.6, fontweight="bold", color="#111827",
             arrowprops=dict(arrowstyle="-", color="#94a3b8", lw=0.8),
         )
-    ax.set_xlabel("NVMe SSD → VRAM Decode Speed (tok/s)")
+    ax.set_xlabel("Real SSD → VRAM Decode Speed (tok/s)")
     ax.set_ylabel("Validation PPL (lower is better ↓)")
-    ax.set_title("C. Quality vs Speed Pareto (NVMe Offload)")
+    ax.set_title("C. Quality vs Speed Pareto (Real SSD Offload)")
     ax.invert_yaxis()
     ax.grid(alpha=0.25, linestyle="--")
     ax.set_xlim(0, dr_dec * 1.15)
     ax.set_ylim(5.05, 3.60)
 
-    fig.suptitle("Moonlight-16B-A3B-Instruct Q4 — RTX 4060 (8 GB) + 24 GB RAM + NVMe SSD", fontsize=12.5, fontweight="bold", y=1.01)
+    fig.suptitle("Moonlight-16B-A3B-Instruct Q4 — RTX 4060 (8 GB) + 24 GB RAM + Real SSD (/dev/sda2)", fontsize=12.5, fontweight="bold", y=1.01)
     fig.tight_layout()
     fig.savefig(out_path, bbox_inches="tight", dpi=160)
     plt.close(fig)

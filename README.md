@@ -183,18 +183,18 @@ To test whether Hungarian Vertical Alignment generalizes beyond 50M models, we e
 ![Moonlight-16B Unsupervised Hungarian Alignment](results_moonlight/moonlight_16b_hungarian_alignment.png)
 ![Moonlight-16B v1 3-Panel Column & SwitchGate Heatmap](results_moonlight/moonlight_16b_v1_3panel_heatmap.png)
 
-   - **Real-Hardware Speedup: Standard Token-MoE Offloading vs `DoubleRouter` `50%` & `75%` ([`benchmark_moonlight_speed.py`](benchmark_moonlight_speed.py), RTX 4060 8 GB + 24 GB RAM):**
-     Replacing eager PyTorch Q4 dequantization (`2.92 tok/s`) with fused **Triton W4A16 GEMV kernels** + a fixed contiguous GPU column pool in `infer.py` gives an **`8.83×` kernel speedup (`25.80 tok/s`, `38.76 ms/tok`, `5.27 GB` VRAM)**. Under real offloading on RTX 4060 (measured single random expert `4.64 MB` `RAM → VRAM = 0.999 ms`, bulk 28-column load `654.4 ms @ 5.00 GB/s`, cold seq SSD read `2,525.8 MB/s`):
+   - **Real-Hardware Speedup: Standard Token-MoE Offloading vs `DoubleRouter` `50%` & `75%` ([`benchmark_moonlight_speed.py`](benchmark_moonlight_speed.py), RTX 4060 8 GB + 24 GB RAM + real `/dev/sda2` SSD):**
+     Replacing eager PyTorch Q4 dequantization (`2.92 tok/s`) with fused **Triton W4A16 GEMV kernels** + a fixed contiguous GPU column pool in `infer.py` gives an **`8.83×` kernel speedup (`25.80 tok/s`, `38.76 ms/tok`, `5.27 GB` VRAM)**. Measured on real hardware: single random expert `4.64 MB` `RAM → VRAM = 0.999 ms` (`4.87 GB/s`), bulk 28-column load `654.4 ms` (`5.00 GB/s`), and real cold physical SSD (`/dev/sda2`, `btrfs`, `posix_fadvise(DONTNEED)`, disjoint shuffled slots): sequential column read **`540.4 MB/s`** vs random per-expert `4.64 MB` read **`17.03 ms` (`285.6 MB/s`)**:
 
-| Configuration | Decode Misses / tok | Quality (`Val PPL` Δ) | **Decode `tok/s`** (`RAM → VRAM`) | **Decode `tok/s`** (`SSD → VRAM`*) | E2E `tok/s` @ `128` / `256` tok (`RAM`) |
+| Configuration | Decode Misses / tok | Quality (`Val PPL` Δ) | **Decode `tok/s`** (`RAM → VRAM`) | **Decode `tok/s`** (`Real SSD → VRAM`) | E2E `tok/s` @ `128` / `256` tok (`SSD`) |
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | Eager PyTorch Q4 (`DoubleRouter` baseline) | `0.00` | `+21.5%` (`4.640`) | `2.92` (`342.4 ms`) | `2.92` | — |
-| Token-MoE Warm-LRU **50%** (`32/64`) | **`15.66`** | `0.0%` (`3.818`) | **`17.43`** (`57.4 ms`) | **`16.43`** (`60.9 ms`) | `17.43 / 17.43` |
-| Token-MoE Warm-LRU **75%** (`48/64`) | **`2.80`** | `0.0%` (`3.818`) | **`23.73`** (`42.1 ms`) | **`23.41`** (`42.7 ms`) | `23.73 / 23.73` |
-| **`DoubleRouter M=32` (50%, fits 8 GB VRAM!)** | **`0.00`** | `+21.5%` (`4.640`) | **`25.80` (`1.48×` vs LRU-50%)** | **`25.80` (`1.57×` vs LRU-50%*)** | **`22.79 / 24.20`** |
-| **`DoubleRouter M=48` (75%, near-lossless!)** | **`0.00`** | **`+2.4%` (`3.911`)** | **`25.80` (`1.09×` vs LRU-75%)** | **`25.80` (`1.10×` vs LRU-75%*)** | — |
+| Token-MoE Warm-LRU **50%** (`32/64`) | **`15.66`** | `0.0%` (`3.818`) | **`17.43`** (`57.4 ms`) | **`3.11`** (`321.2 ms`) | `3.11 / 3.11` |
+| Token-MoE Warm-LRU **75%** (`48/64`) | **`2.80`** | `0.0%` (`3.818`) | **`23.73`** (`42.1 ms`) | **`11.20`** (`89.3 ms`) | `11.20 / 11.20` |
+| **`DoubleRouter M=32` (50%, fits 8 GB VRAM!)** | **`0.00`** | `+21.5%` (`4.640`) | **`25.80` (`1.48×` vs LRU-50%)** | **`25.80` (`8.29×` vs LRU-50%!)** | **`10.97 / 15.40`** |
+| **`DoubleRouter M=48` (75%, near-lossless!)** | **`0.00`** | **`+2.4%` (`3.911`)** | **`25.80` (`1.09×` vs LRU-75%)** | **`25.80` (`2.30×` vs LRU-75%!)** | **`8.26 / 12.51`** |
 
-*\*Honest measurement note: `benchmark_moonlight_speed.py` dropped OS cache with `posix_fadvise(DONTNEED)` on a `512 MB` `/tmp` file, where `tmpfs`/warm controller cache reported `0.412 ms` per random `4.64 MB` read (`11.8 GB/s`). On a true cold physical NVMe SSD (`~1.5–3.0 ms` per random `4.64 MB` read), the `Token-MoE` miss gap widens further to **`~2.2–4.0×` at 50%** and **`~1.3–1.6×` at 75%**. Even over fast PCIe `RAM → VRAM` (`4.87 GB/s`), `DoubleRouter M=32` **beats Warm-LRU 50% end-to-end starting at ~40 tokens** (`22.79` vs `17.43 tok/s` @ `128` tok).*
+*Honest regime takeaway: When the **entire model fits in Host RAM**, fast PCIe `RAM → VRAM` makes `75%` Warm-LRU already near-optimal (`98.2%` hits, only `1.09×` gain for `DoubleRouter`), while `50%` gives a solid `1.48×` (`25.8` vs `17.4 tok/s`). Where `DoubleRouter` dominates decisively is **SSD / Flash offloading** (models larger than RAM, or mobile devices): even amortizing the cold one-time SATA SSD column load (`6.70 s` for `M=32`, `10.54 s` for `M=48`), `DoubleRouter M=32` yields **`8.29×` faster pure decode (`25.80` vs `3.11 tok/s`)** and beats `Warm-LRU 50%` end-to-end by **`3.5×` at `128` tok (`10.97` vs `3.11`)** and **`5.0×` at `256` tok (`15.40` vs `3.11`)**; at `75%` (`+2.4%` PPL), decode is **`2.30×` faster (`25.80` vs `11.20 tok/s`)**.*
 
 ![Moonlight-16B Real-Hardware Speed & Pareto Benchmark](results_moonlight/moonlight_16b_speed_benchmark.png)
 
