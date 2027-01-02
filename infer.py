@@ -2449,6 +2449,19 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
 
         logits_last = self._lm_head_last(h[:, -1, :])
         vram_gb = (torch.cuda.memory_allocated(self.device) / (1024 ** 3)) if self.device.type == "cuda" else 0.0
+        # Build oneshot_router's own top-M mask so SwitchGate measures TRUE topic shift against itself
+        os_loaded_24 = torch.zeros((1, self.n_routed_layers, self.E_ROUTED), dtype=torch.bool, device=self.device)
+        os_probs_24 = sc_os.sigmoid()
+        m_val_os = min(int(self.top_m), self.E_ROUTED)
+        for s_i in range(self.n_routed_layers):
+            sc_s = os_probs_24[0, s_i].clone()
+            pins = self.pinned_ids_perlayer[s_i] if (self.pinned_ids_perlayer and m_val_os >= len(self.pinned_ids_perlayer[s_i])) else []
+            if pins:
+                os_loaded_24[0, s_i, pins] = True
+                sc_s[pins] = -1e9
+            k_d = max(0, m_val_os - len(pins))
+            if k_d > 0:
+                os_loaded_24[0, s_i].scatter_(0, sc_s.topk(k_d).indices, True)
         state = {
             "kv": kv_cache,
             "pos": T,
@@ -2457,6 +2470,8 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
             "col_mask": None,
             "layer_masks": layer_masks,
             "layer_overflow": layer_overflow,
+            "os_loaded_24": os_loaded_24,
+            "last_swap_step": -100,
             "allowed_columns": allowed_columns,
             "bypass_teacher": bypass_teacher,
             "has_overflow": any(layer_overflow),
@@ -2547,7 +2562,7 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
         state["dec_step"] += 1
         state["just_swapped"] = False
 
-        # Live SwitchGate check every 8 decode tokens
+        # Live SwitchGate check every 8 decode tokens (with 24-token cooldown!)
         do_perlayer_switch = False
         cur_probs_24 = None
         if (
@@ -2556,13 +2571,16 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
             and state["allowed_columns"] is None
             and not state["bypass_teacher"]
             and state["dec_step"] % 8 == 0
+            and (state["dec_step"] - state.get("last_swap_step", -100)) >= 24
             and l1_win.size(1) >= 8
         ):
             if self.is_perlayer:
                 pooled_l1 = torch.cat([l1_win.mean(dim=1), l1_win.max(dim=1).values, l1_win[:, -1, :]], dim=-1)
                 cur_probs_24 = self.oneshot_router(pooled_l1).sigmoid()
-                loaded_24 = torch.stack([m[0] for m in state["layer_masks"]], dim=0).unsqueeze(0)
-                gp = float(torch.sigmoid(self.switch_head(pooled_l1, cur_probs_24, loaded_24, self.pinned_mask_24))[0].item())
+                ref_24 = state.get("os_loaded_24")
+                if ref_24 is None:
+                    ref_24 = torch.stack([m[0] for m in state["layer_masks"]], dim=0).unsqueeze(0)
+                gp = float(torch.sigmoid(self.switch_head(pooled_l1, cur_probs_24, ref_24, self.pinned_mask_24))[0].item())
                 state["last_gate_p"] = gp
                 do_perlayer_switch = (gp >= self.switch_threshold)
             else:
@@ -2635,7 +2653,8 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
                             sc_l[:, pins] = -1e9
                         mk_new.scatter_(1, sc_l.topk(max(0, m_val - len(pins)), dim=-1).indices, True)
                         de = int((mk_new & ~l_masks[slot]).sum().item())
-                        if de > 0:
+                        min_layer_delta = max(5, int(round(0.16 * m_val)))
+                        if de >= min_layer_delta:
                             chosen = torch.where(mk_new[0])[0].tolist()
                             total_sw_ms += self._ensure_layer_experts_on_gpu(slot, chosen)
                             l_masks[slot] = mk_new
@@ -2645,12 +2664,25 @@ class Moonlight16BDoubleRouterInferenceAdapter(nn.Module):
                 y = self._run_moe_ffn(hn2.reshape(-1, D), ld, (None if bypass_teacher else l_masks[slot]), bypass_teacher, has_overflow=l_ovf[slot])
                 h = h_attn + y.view(B, T, D)
 
-            if do_perlayer_switch and total_delta_e > 0:
+            if do_perlayer_switch and total_delta_e >= (self.n_routed_layers * 4):
                 state["swaps"] += 1
+                state["last_swap_step"] = state["dec_step"]
                 state["last_swap_delta"] = max(1, round(total_delta_e / self.n_routed_layers))
                 state["swap_ms"] += total_sw_ms
                 state["just_swapped"] = True
                 if cur_probs_24 is not None:
+                    new_os_24 = torch.zeros((1, self.n_routed_layers, self.E_ROUTED), dtype=torch.bool, device=self.device)
+                    m_val_os = min(int(self.top_m), self.E_ROUTED)
+                    for s_i in range(self.n_routed_layers):
+                        sc_s = cur_probs_24[0, s_i].clone()
+                        pins = self.pinned_ids_perlayer[s_i] if (self.pinned_ids_perlayer and m_val_os >= len(self.pinned_ids_perlayer[s_i])) else []
+                        if pins:
+                            new_os_24[0, s_i, pins] = True
+                            sc_s[pins] = -1e9
+                        k_d = max(0, m_val_os - len(pins))
+                        if k_d > 0:
+                            new_os_24[0, s_i].scatter_(0, sc_s.topk(k_d).indices, True)
+                    state["os_loaded_24"] = new_os_24
                     hud_p = cur_probs_24.mean(dim=1)
                     hud_c = hud_p.topk(min(self.top_m, self.E_ROUTED), dim=-1).indices
                     state["coarse_idx"] = hud_c
