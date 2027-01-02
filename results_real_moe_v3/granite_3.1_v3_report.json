@@ -1,0 +1,482 @@
+{
+  "model_id": "ibm-granite/granite-3.1-1b-a400m-base",
+  "version": "v3_pure_router_only_frozen_experts",
+  "resident_start": 3,
+  "resident_end": 23,
+  "top_m": 16,
+  "n_pinned": 6,
+  "pinned_cols": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+  ],
+  "steps": 300,
+  "best_step": 300,
+  "n_train_seqs": 7200,
+  "lr_coarse": 0.0001,
+  "lr_delta": 3e-05,
+  "lr_scalar": 0.001,
+  "l5_norm_ratio": 64.81,
+  "equiv_delta_ce": 0.000251,
+  "alignment_sim_before": 0.053,
+  "alignment_sim_after": 0.5382,
+  "warmstart_overlap": 0.8223,
+  "teacher_val_ppl": 3.524,
+  "teacher_dom_ppl": {
+    "en_chat": 3.26,
+    "ru_chat": 5.73,
+    "code": 2.32,
+    "math": 1.51,
+    "medical": 2.75,
+    "legal": 10.65
+  },
+  "zeroshot_step0": {
+    "16": {
+      "val_ppl": 6.541,
+      "gap_pct": 85.62,
+      "purity_r": 0.507,
+      "dom_ppl": {
+        "en_chat": 6.73,
+        "ru_chat": 9.07,
+        "code": 3.15,
+        "math": 4.15,
+        "medical": 5.04,
+        "legal": 19.5
+      }
+    },
+    "20": {
+      "val_ppl": 5.101,
+      "gap_pct": 44.77,
+      "purity_r": 0.371,
+      "dom_ppl": {
+        "en_chat": 4.94,
+        "ru_chat": 7.63,
+        "code": 2.77,
+        "math": 3.04,
+        "medical": 3.78,
+        "legal": 14.71
+      }
+    },
+    "24": {
+      "val_ppl": 4.363,
+      "gap_pct": 23.83,
+      "purity_r": 0.266,
+      "dom_ppl": {
+        "en_chat": 4.15,
+        "ru_chat": 6.83,
+        "code": 2.52,
+        "math": 2.42,
+        "medical": 3.13,
+        "legal": 12.71
+      }
+    },
+    "32": {
+      "val_ppl": 3.523,
+      "gap_pct": -0.02,
+      "purity_r": 0.167,
+      "dom_ppl": {
+        "en_chat": 3.26,
+        "ru_chat": 5.72,
+        "code": 2.32,
+        "math": 1.51,
+        "medical": 2.76,
+        "legal": 10.64
+      }
+    }
+  },
+  "retrofit_val_ppl": 5.874,
+  "retrofit_gap_pct": 66.71,
+  "retrofit_dom_ppl": {
+    "en_chat": 6.15,
+    "ru_chat": 8.39,
+    "code": 2.92,
+    "math": 3.37,
+    "medical": 4.52,
+    "legal": 17.9
+  },
+  "purity_routable": 0.511,
+  "alive": 32,
+  "m_sweep": {
+    "12": {
+      "val_ppl": 8.585,
+      "gap_pct": 143.63,
+      "dom_ppl": {
+        "en_chat": 9.56,
+        "ru_chat": 10.49,
+        "code": 3.83,
+        "math": 4.95,
+        "medical": 7.39,
+        "legal": 28.48
+      }
+    },
+    "16": {
+      "val_ppl": 5.874,
+      "gap_pct": 66.71,
+      "dom_ppl": {
+        "en_chat": 6.15,
+        "ru_chat": 8.39,
+        "code": 2.92,
+        "math": 3.37,
+        "medical": 4.52,
+        "legal": 17.9
+      }
+    },
+    "20": {
+      "val_ppl": 4.805,
+      "gap_pct": 36.37,
+      "dom_ppl": {
+        "en_chat": 4.79,
+        "ru_chat": 7.32,
+        "code": 2.67,
+        "math": 2.62,
+        "medical": 3.56,
+        "legal": 14.11
+      }
+    },
+    "24": {
+      "val_ppl": 4.229,
+      "gap_pct": 20.02,
+      "dom_ppl": {
+        "en_chat": 4.05,
+        "ru_chat": 6.72,
+        "code": 2.48,
+        "math": 2.23,
+        "medical": 3.06,
+        "legal": 12.45
+      }
+    },
+    "32": {
+      "val_ppl": 3.523,
+      "gap_pct": -0.02,
+      "dom_ppl": {
+        "en_chat": 3.26,
+        "ru_chat": 5.72,
+        "code": 2.32,
+        "math": 1.51,
+        "medical": 2.76,
+        "legal": 10.64
+      }
+    }
+  },
+  "history": [
+    {
+      "step": 0,
+      "m16_ppl": 6.541,
+      "m20_ppl": 5.101,
+      "purity_r": 0.507,
+      "dom_ppl_m16": {
+        "en_chat": 6.73,
+        "ru_chat": 9.07,
+        "code": 3.15,
+        "math": 4.15,
+        "medical": 5.04,
+        "legal": 19.5
+      }
+    },
+    {
+      "step": 25,
+      "m16_ppl": 6.324,
+      "m20_ppl": 5.012,
+      "mean_abs_delta": 9.8e-05,
+      "mean_tau": 1.0101,
+      "mean_gain": 0.9882,
+      "purity_r": 0.536,
+      "dom_ppl_m16": {
+        "en_chat": 6.59,
+        "ru_chat": 8.88,
+        "code": 3.1,
+        "math": 3.74,
+        "medical": 4.96,
+        "legal": 18.96
+      }
+    },
+    {
+      "step": 50,
+      "m16_ppl": 6.136,
+      "m20_ppl": 4.956,
+      "mean_abs_delta": 0.000187,
+      "mean_tau": 1.0211,
+      "mean_gain": 0.9715,
+      "purity_r": 0.506,
+      "dom_ppl_m16": {
+        "en_chat": 6.4,
+        "ru_chat": 8.81,
+        "code": 3.01,
+        "math": 3.55,
+        "medical": 4.8,
+        "legal": 18.42
+      }
+    },
+    {
+      "step": 100,
+      "m16_ppl": 6.025,
+      "m20_ppl": 4.865,
+      "mean_abs_delta": 0.000286,
+      "mean_tau": 1.0225,
+      "mean_gain": 0.952,
+      "purity_r": 0.521,
+      "dom_ppl_m16": {
+        "en_chat": 6.34,
+        "ru_chat": 8.59,
+        "code": 2.96,
+        "math": 3.41,
+        "medical": 4.68,
+        "legal": 18.57
+      }
+    },
+    {
+      "step": 150,
+      "m16_ppl": 5.945,
+      "m20_ppl": 4.827,
+      "mean_abs_delta": 0.000343,
+      "mean_tau": 1.0172,
+      "mean_gain": 0.943,
+      "purity_r": 0.51,
+      "dom_ppl_m16": {
+        "en_chat": 6.31,
+        "ru_chat": 8.54,
+        "code": 2.95,
+        "math": 3.35,
+        "medical": 4.58,
+        "legal": 18.16
+      }
+    },
+    {
+      "step": 200,
+      "m16_ppl": 5.938,
+      "m20_ppl": 4.826,
+      "mean_abs_delta": 0.000375,
+      "mean_tau": 1.0123,
+      "mean_gain": 0.938,
+      "purity_r": 0.505,
+      "dom_ppl_m16": {
+        "en_chat": 6.34,
+        "ru_chat": 8.47,
+        "code": 2.93,
+        "math": 3.42,
+        "medical": 4.56,
+        "legal": 17.88
+      }
+    },
+    {
+      "step": 250,
+      "m16_ppl": 5.907,
+      "m20_ppl": 4.803,
+      "mean_abs_delta": 0.000389,
+      "mean_tau": 1.0099,
+      "mean_gain": 0.936,
+      "purity_r": 0.511,
+      "dom_ppl_m16": {
+        "en_chat": 6.25,
+        "ru_chat": 8.38,
+        "code": 2.92,
+        "math": 3.37,
+        "medical": 4.57,
+        "legal": 18.02
+      }
+    },
+    {
+      "step": 300,
+      "m16_ppl": 5.874,
+      "m20_ppl": 4.805,
+      "mean_abs_delta": 0.000396,
+      "mean_tau": 1.0087,
+      "mean_gain": 0.9348,
+      "purity_r": 0.511,
+      "dom_ppl_m16": {
+        "en_chat": 6.15,
+        "ru_chat": 8.39,
+        "code": 2.92,
+        "math": 3.37,
+        "medical": 4.52,
+        "legal": 17.9
+      }
+    }
+  ],
+  "pruning": {
+    "en_chat": {
+      "teacher_ppl": 3.26,
+      "retrofit_full_ppl": 6.15,
+      "best_m_ppl": 6.95,
+      "best_m_delta_pct": 13.05,
+      "worst_m_ppl": 783.91,
+      "worst_m_delta_pct": 12646.55
+    },
+    "ru_chat": {
+      "teacher_ppl": 5.73,
+      "retrofit_full_ppl": 8.39,
+      "best_m_ppl": 8.39,
+      "best_m_delta_pct": 0.04,
+      "worst_m_ppl": 152102.79,
+      "worst_m_delta_pct": 1812805.76
+    },
+    "code": {
+      "teacher_ppl": 2.32,
+      "retrofit_full_ppl": 2.92,
+      "best_m_ppl": 2.93,
+      "best_m_delta_pct": 0.3,
+      "worst_m_ppl": 5001.56,
+      "worst_m_delta_pct": 171186.41
+    },
+    "math": {
+      "teacher_ppl": 1.51,
+      "retrofit_full_ppl": 3.37,
+      "best_m_ppl": 3.61,
+      "best_m_delta_pct": 7.22,
+      "worst_m_ppl": 1716.34,
+      "worst_m_delta_pct": 50830.02
+    },
+    "medical": {
+      "teacher_ppl": 2.75,
+      "retrofit_full_ppl": 4.52,
+      "best_m_ppl": 4.66,
+      "best_m_delta_pct": 3.06,
+      "worst_m_ppl": 1210.66,
+      "worst_m_delta_pct": 26684.59
+    },
+    "legal": {
+      "teacher_ppl": 10.65,
+      "retrofit_full_ppl": 17.9,
+      "best_m_ppl": 17.79,
+      "best_m_delta_pct": -0.64,
+      "worst_m_ppl": 1109.89,
+      "worst_m_delta_pct": 6100.48
+    }
+  },
+  "switch_gate": {
+    "lambda_io": 0.15,
+    "mean_dl": {
+      "Pure (1-Dom)": -0.0187,
+      "Trap (8-tok insert)": -0.096,
+      "Real Switch (A->B)": 0.486
+    },
+    "policies": {
+      "Static M=16 (never switch)": {
+        "Pure (1-Dom)": {
+          "trig_pct": 0.0,
+          "ppl": 6.7
+        },
+        "Trap (8-tok insert)": {
+          "trig_pct": 0.0,
+          "ppl": 6.06
+        },
+        "Real Switch (A->B)": {
+          "trig_pct": 0.0,
+          "ppl": 13.66
+        },
+        "mix_cost": 2.1673
+      },
+      "Always Switch (100%)": {
+        "Pure (1-Dom)": {
+          "trig_pct": 100.0,
+          "ppl": 6.83
+        },
+        "Trap (8-tok insert)": {
+          "trig_pct": 100.0,
+          "ppl": 6.68
+        },
+        "Real Switch (A->B)": {
+          "trig_pct": 100.0,
+          "ppl": 8.4
+        },
+        "mix_cost": 2.1496
+      },
+      "Heuristic CoarseOOP (>=0.50)": {
+        "Pure (1-Dom)": {
+          "trig_pct": 4.2,
+          "ppl": 6.74
+        },
+        "Trap (8-tok insert)": {
+          "trig_pct": 20.8,
+          "ppl": 6.47
+        },
+        "Real Switch (A->B)": {
+          "trig_pct": 72.5,
+          "ppl": 8.71
+        },
+        "mix_cost": 2.0549
+      },
+      "Heuristic CoarseOOP (>=0.70)": {
+        "Pure (1-Dom)": {
+          "trig_pct": 0.8,
+          "ppl": 6.73
+        },
+        "Trap (8-tok insert)": {
+          "trig_pct": 5.0,
+          "ppl": 6.2
+        },
+        "Real Switch (A->B)": {
+          "trig_pct": 45.8,
+          "ppl": 9.78
+        },
+        "mix_cost": 2.0695
+      },
+      "Learned SwitchGate (g >= 0.50)": {
+        "Pure (1-Dom)": {
+          "trig_pct": 10.0,
+          "ppl": 6.7
+        },
+        "Trap (8-tok insert)": {
+          "trig_pct": 32.5,
+          "ppl": 6.27
+        },
+        "Real Switch (A->B)": {
+          "trig_pct": 70.8,
+          "ppl": 9.3
+        },
+        "mix_cost": 2.0783
+      },
+      "Oracle (true dL > lambda_io)": {
+        "Pure (1-Dom)": {
+          "trig_pct": 5.0,
+          "ppl": 6.6
+        },
+        "Trap (8-tok insert)": {
+          "trig_pct": 2.5,
+          "ppl": 6.04
+        },
+        "Real Switch (A->B)": {
+          "trig_pct": 75.0,
+          "ppl": 8.45
+        },
+        "mix_cost": 2.0172
+      }
+    }
+  },
+  "live_fact_check": {
+    "teacher": {
+      "The capital of France is": " Paris.\\n\\nThe capital of Germany is Berlin.\\n\\nThe capital of Italy is Rome.\\n\\nThe capital of Japan is",
+      "The chemical symbol for gold is": " Au.\\n\\nGold is a chemical element with atomic number 79 which means there are 79 protons and 79 electrons in the",
+      "Столица России — это город": ", где находится многие города, где находится многие городы.\\n\\n",
+      "def binary_search(arr, target):\n    left, right = 0, len(arr) - 1\n    while left <= right:\n": "```\\n\\nThis code is incorrect because it does not handle the case where the target is not in the array. It also does not handle the case where the",
+      "Question: What is 15 + 27?\nAnswer:": " 15 + 27 = 42\\n\\nQuestion: What is 15 - 27?\\nAnswer: 15 -"
+    },
+    "m32": {
+      "The capital of France is": " Paris.\\n\\nThe capital of Germany is Berlin.\\n\\nThe capital of Italy is Rome.\\n\\nThe capital of Japan is",
+      "The chemical symbol for gold is": " Au.\\n\\nGold is a chemical element with atomic number 79 which means there are 79 protons and 79 electrons in the",
+      "Столица России — это город": ", где находится многие города, где находится многие городы.\\n\\n",
+      "def binary_search(arr, target):\n    left, right = 0, len(arr) - 1\n    while left <= right:\n": "```\\n\\nThis code is incorrect because it does not handle the case where the target is not in the array. It also does not handle the case where the",
+      "Question: What is 15 + 27?\nAnswer:": " 42.\\n\\nQuestion: What is 15 + 27?\\nAnswer: 42.\\n\\nQuestion: What is "
+    },
+    "m20": {
+      "The capital of France is": " Paris.\\n\\nThe capital of the United States is Washington.\\n\\nThe capital of the United States is Washington.\\n\\nThe capital of",
+      "The chemical symbol for gold is": " Au.\\n\\nGold is a metal that is used in the electrical industry.\\n\\nGold is a metal that is used in the electrical industry.",
+      "Столица России — это город": ", который вошел в Россию в 1898 году.\\n\\nМы считаем,",
+      "def binary_search(arr, target):\n    left, right = 0, len(arr) - 1\n    while left <= right:\n": "```\\n\\nThis code uses a binary search algorithm to find the index of the target element in the sorted array. The algorithm uses a left index that is the",
+      "Question: What is 15 + 27?\nAnswer:": " 15 + 27 = 42\\n\\nQuestion: What is 15 - 27?\\nAnswer: 15 -"
+    },
+    "m16": {
+      "The capital of France is": " the largest city in France.\\n\\nThe capital of France is the largest city in France.\\n\\nThe capital of France is the largest city in France.",
+      "The chemical symbol for gold is": " G.\\n\\nGold is a metal that is used for electrical conductivity.\\n\\nGold is a metal that is used for electrical conductivity.",
+      "Столица России — это город": ", который в том, как развивать их в городе, в том, как развивать их в",
+      "def binary_search(arr, target):\n    left, right = 0, len(arr) - 1\n    while left <= right:\n": "#     mid = (left + right) // 2\\n        mid = (left + right) // 2\\n        if arr[mid] == target:",
+      "Question: What is 15 + 27?\nAnswer:": " 42\\n\\nQuestion: What is 15 + 27?\\nAnswer: 42\\n\\nQuestion: What is 15"
+    }
+  },
+  "delta_ckpt_mb": 6.02,
+  "peak_vram_gb": 4.19,
+  "elapsed_sec": 1829.9
+}

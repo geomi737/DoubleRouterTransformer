@@ -6,7 +6,7 @@
 
 ### Key Highlights
 - **270M / 2.50B-Token Scale-Up (6 domains):** Reached **Val PPL `15.41`** (`32/32` alive, `purity = 0.679`) with **lossless −75% domain pruning (`−0.09%` avg PPL Δ)** vs **`+33.8%` to `+155.9%`** anti-pruning degradation (`results_2.5b/`).
-- **Token-MoE → DoubleRouter Retrofit & Real 10T-Token MoE Stress-Test:** Unsupervised **Hungarian Vertical Alignment** (`0` steps, `ΔPPL = 0.000`) + **Self-Distillation** converts our 50M `Token-MoE` into a `DoubleRouter (M=8/32)` with only **`+4.5%` PPL gap under strict `PURE-KL (0% CE)`** (`retrofit_moe.py`). On a real 10T-token open-weights MoE (`ibm-granite/granite-3.1-1b-a400m-base`, 24 MoE layers, no shared expert), **Uncentered Hungarian Alignment** improves zero-shot `M=16/32` (−50%) truncation by **62.4×** (`PPL 1,130.6 → 18.13`), while a 14-min `LoRA r=8` `PURE-KL` patch drops `M=16/32` PPL **9×** (`93.1 → 10.44`) yet still leaves a `+196%` gap vs Teacher `3.52` — honestly delineating where cluster-scale full-weight continual distillation vs clean from-scratch distillation is required (`retrofit_real_moe.py`, `retrofit_granite_distill.py`).
+- **Token-MoE → DoubleRouter Retrofit & Real 10T-Token MoE Stress-Test:** Unsupervised **Hungarian Vertical Alignment** (`0` steps, `ΔPPL = 0.000`) + **Self-Distillation** converts our 50M `Token-MoE` into a `DoubleRouter (M=8/32)` with only **`+4.5%` PPL gap under strict `PURE-KL (0% CE)`** (`retrofit_moe.py`). On a real 10T-token open-weights MoE (`ibm-granite/granite-3.1-1b-a400m-base`, 24 MoE layers, no shared expert), **Per-Layer Energy Pinning** (`w · ||out||₂`) catches Granite's `64.8×` massive-activation super-expert (`L05 E04`, whose removal alone spikes PPL `52.4×`), cutting **v3 Pure Router-Only (`100%` frozen experts, `6.02 MB` delta)** Step-0 `M=16` PPL to `6.54` and reaching **`M=16: 5.87 (+66.7%)`**, **`M=20: 4.81 (+36.4%)`**, **`M=24: 4.23 (+20.0%)`**, and **`M=32: 3.52 (0.0% forgetting)`** in 300 steps of `0% CE` online Full-Vocab KL + Directional Layer-Cosine distillation (`retrofit_real_moe.py`, `retrofit_granite_distill.py`, `retrofit_granite_v2.py`, `retrofit_granite_v3.py`, `results_real_moe_v3/`).
 - **6-Domain Chat SFT + One-File `infer.py`:** SFT drops assistant PPL from **`11.17 → 6.44`** in 41 min on a single 8 GB RTX 4060 while preserving vertical specialization (**`+213.4%` RU anti-pruning**), exhibiting emergent **compositional routing** (`CODE:5 + RU:3`, `RU:6 + MATH:2`), and running at **`50–66 tok/s`** with a live Terminal Expert HUD (`infer.py`).
 - **Orthogonal Attention Compatibility (`GQA + SWA`):** Verified with Grouped-Query + Sliding-Window Attention (`fast_double_router.py`) without breaking vertical domain specialization.
 - **Multilingual On-Device Translation Pilot (`DoubleRouter-MT`, 4 langs / 6 directions):** Distilled `facebook/nllb-200-3.3B` (via 1-time offline Top-16 Logit-KL + SeqKD, pruned 32K vocab) into a `100.9M` Encoder-Decoder (`6 Enc + 3 Dec` GQA+RoPE) that spontaneously partitions all `16/16` columns by **target language** (`purity = 0.667`), physically prunes **−75% routed weights (`100.9M → 51.3M`, `49 MB` INT8)** with only **`−0.11 BLEU`** on full `FLORES-200 devtest` (`18.76 → 18.65`, while `WORST-4` collapses to `2.71`), and runs at **`97.1 tok/s` FP32 / `267.1 tok/s` INT8** on 4 CPU threads. Against iso-active `Dense-Small (41.8M)` at `47.5M` tokens, `DoubleRouter-MT` wins **3/3 multi-target `EN→X` directions (`+0.53 BLEU` avg)** while trailing on shared-target `X→EN` (`−0.80 BLEU`), yielding an honest overall tie (`18.76` vs `18.90`) that pinpoints the data/language-count threshold needed for MoE capacity to dominate (`mt/`, `results_mt/`).
@@ -135,6 +135,24 @@ To test whether Hungarian Vertical Alignment generalizes beyond 50M models, we e
 
 ![Granite-3.1 v2 3-Panel Column & SwitchGate Heatmap](results_real_moe_v2/granite_3.1_v2_3panel_heatmap.png)
 
+5. **Granite-3.1 Retrofit v3 — Per-Layer Energy Pinning + Pure Router-Only (100% Frozen Experts) ([`retrofit_granite_v3.py`](retrofit_granite_v3.py), 30.5 min on RTX 4060, `4.19 GB` VRAM, `6.02 MB` delta):**
+   - **Root-Cause Autopsy of v1/v2 Gap:** Because Granite has no dedicated shared expert, it hides massive-activation *super-experts* inside ordinary routed slots — most dramatically **`L05 E04`** (`64.8×` median output norm, ranked only #13 by router weight; dropping that **single expert out of 768** explodes PPL **`52.4×`: `3.46 → 181.05`**). Additionally, Granite ships with `attention_dropout = 0.1` (requiring `model.eval()` during online distillation to avoid dual-mask KL noise) and tiny `router.weight` scale (`std = 0.0023..0.0058`).
+   - **Zero-Forgetting Pure Router-Only Recipe:** Keeping **all 768 experts, Attention, Embeddings, and LM Head 100% frozen**, v3 applies: (a) **Per-Layer Energy Pinning** (`w · ||out||₂`, `S=6` per layer independently, guaranteed to pin `L05 E04`), (b) **Centered Weighted Hungarian Alignment** on the remaining `26` routable columns across `L3..L22` (`L0..L2` + `L23` resident; cross-layer cosine `+0.053 → +0.538`, `Δval_ce = 0.000251`), (c) **Zero-Distortion STE Identity Gate**, and (d) 300 steps of `0% CE` online **Full-Vocab KL + Directional Layer-Cosine + Predictive Coarse KL** training only `CoarseRouter` (`lr=1e-4`), `router_delta` (`lr=3e-5`), and per-layer `τ_l / γ_l` (`wd=0`).
+   - **All Versions Side-by-Side (held-out `360` seqs, `Teacher M=32/32 = 3.524`):**
+
+| Configuration | Delta Size | `M=16/32` (−50%) | `M=20/32` (−37.5%) | `M=24/32` (−25%) | `M=32/32` (Forgetting Check) |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Teacher (`Granite-3.1` untouched)** | — | — | — | — | **`3.524`** |
+| v1 `PURE-KL` (`LoRA r=8`, 200 st) | ~55 MB | `10.439` (`+196.2%`) | — | — | — |
+| v2 `KL+CE` (`LoRA r=12` + Attn, 360 st) | ~80 MB | `6.512` (`+84.8%`) | `5.637` (`+60.0%`) | `4.973` (`+41.1%`) | `4.172` (`+18.4%`) |
+| **v3 Step-0** *(Energy Pin + `L0..2, L23`, 0 st)* | — | **`6.541`** (`+85.6%`) | **`5.101`** (`+44.8%`) | **`4.363`** (`+23.8%`) | **`3.523` (`−0.02%`)** |
+| **v3 Pure Router-Only** *(300 st, 0% CE)* | **`6.02 MB`** | **`5.874` (`+66.7%`)** | **`4.805` (`+36.4%`)** | **`4.229` (`+20.0%`)** | **`3.523` (`−0.02%`)** |
+
+   - **Why `M=24/32` (`+20.0%` PPL) Still Gives a Major Offloading Speedup:** On real Granite-3.1 routing traces (`L3..L22`, `160` expert calls/token), even a `24/32` (75% VRAM) **Warm-LRU cache** achieves `90.78%` hit rate — which still leaves **`14.75` cache misses per token** (`46.4 MB/tok` random SSD reads → **`~6.4 tok/s`**), whereas `DoubleRouter` `M=24/32` incurs **`0.00` misses/token** (**`28.3 tok/s`, ~4.4× decode speedup** on SSD at Granite scale, **`5–10×+`** at 30B INT4) while retaining clean factual recall (`Paris`, `Au`, `42`, binary search).
+   - **Pruning & `SwitchGateHead`:** Lossless domain pruning (`ru_chat: BEST-16 = 8.39 (+0.04%)` vs `WORST-16 = 152,102.8 (+1,812,806%)`; `code: +0.30%` vs `+171,186%`; `legal: −0.64%`), `purity_r = 0.511` (`32/32` alive), and Layer-2 `SwitchGateHead` cuts real-switch (`A→B`) PPL by **−32%** (`13.66 → 9.30`, `mix_cost 2.0783` vs `2.1673` static / `2.1496` always-switch).
+
+![Granite-3.1 v3 3-Panel Column & SwitchGate Heatmap](results_real_moe_v3/granite_3.1_v3_3panel_heatmap.png)
+
 ---
 
 ## 3. 6-Domain Chat SFT & Live Causal Pruning Demo
@@ -257,6 +275,9 @@ Zero repo dependencies (`torch`, `tokenizers`, stdlib). Auto-detects Base vs SFT
 # Interactive chat / completion with live Expert HUD
 python3 infer.py results_sft/economy_s_double_router_sft.pt
 
+# Or Granite-3.1 v3 Pure Router-Only (6 MB delta, 100% frozen experts, exact Teacher bypass at /m 32):
+python3 infer.py results_real_moe_v3/granite_3.1_double_router_v3_router_only.pt --temp 0.3 --rep 1.05
+
 # Or Granite-3.1 v2 with 6 Pinned Super-Columns, live Adaptive M & inline SwitchGate [FIRED] markers:
 python3 infer.py results_real_moe_v2/granite_3.1_double_router_v2_m16.pt --rep 1.05 --temp 0.3
 
@@ -290,7 +311,7 @@ Every experiment in this repository has a ready-to-run Colab/Jupyter notebook:
 
 - `infer.py` — Standalone one-file BF16 inference engine with KV-cache, auto-calibrated Expert HUD, and live `/prune` & `/drop` (supports native Base/SFT DoubleRouter checkpoints and retrofitted Granite-3.1 deltas).
 - `retrofit_moe.py` — Unsupervised Hungarian Vertical Alignment + Self-Distillation retrofit suite (`results_retrofit/`).
-- `retrofit_real_moe.py`, `retrofit_granite_distill.py` & `retrofit_granite_v2.py` — Real 10T-token open-weights MoE alignment, v1 `PURE-KL` LoRA, and v2 Pinned Super-Columns + `KL+CE` + Adaptive $M$ + Loss-Aware `SwitchGateHead` on `Granite-3.1-1B-A400M` (`results_real_moe/`, `results_real_moe_v2/`).
+- `retrofit_real_moe.py`, `retrofit_granite_distill.py`, `retrofit_granite_v2.py` & `retrofit_granite_v3.py` — Real 10T-token open-weights MoE alignment, v1 `PURE-KL` LoRA, v2 Pinned Super-Columns + `KL+CE`, and v3 Per-Layer Energy Pinning + **Pure Router-Only (`100%` frozen experts, `6.02 MB` delta)** on `Granite-3.1-1B-A400M` (`results_real_moe/`, `results_real_moe_v2/`, `results_real_moe_v3/`).
 - `model.py` & `fast_double_router.py` — Iso-FLOP `Dense`, `Token-MoE`, `DoubleRouter` (v4), and `GQA + SWA` compatible variant.
 - `prepare_data.py` / `prepare_en_topics.py` / `train_eval.py` / `analyze.py` / `analyze_en_topics.py` / `make_charts.py` — 50M local RTX 4060 research & benchmark suite (`results/`, `results_en/`).
 - `train_phase1_gqa_swa.py` / `benchmark_phase1_cpu.py` / `make_phase1_chart.py` — GQA+SWA orthogonality verification (`results_phase1/`).

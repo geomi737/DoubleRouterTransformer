@@ -1015,13 +1015,17 @@ class GraniteDoubleRouterInferenceAdapter(nn.Module):
         mc = hf_model.config
         self.top_m = int(delta_ckpt["top_m"])
         self.pinned_cols = list(delta_ckpt.get("pinned_cols", []))
+        self.is_v3 = bool(delta_ckpt.get("granite_retrofit_v3", False))
+        self.res_start = int(delta_ckpt.get("resident_start", 3 if self.is_v3 else 2))
+        self.res_end = int(delta_ckpt.get("resident_end", 23 if self.is_v3 else mc.num_hidden_layers))
+        self.n_routed_layers = self.res_end - self.res_start
         self.cfg = ScaleConfig(
             vocab_size=mc.vocab_size,
             max_seq_len=min(getattr(mc, "max_position_embeddings", 4096), 4096),
             d_model=mc.hidden_size,
             n_heads=mc.num_attention_heads,
             n_layers=mc.num_hidden_layers,
-            n_dense_layers=2,
+            n_dense_layers=self.res_start,
             d_ff_dense=mc.intermediate_size,
             d_ff_shared=0,
             d_ff_expert=mc.intermediate_size,
@@ -1030,29 +1034,45 @@ class GraniteDoubleRouterInferenceAdapter(nn.Module):
             fine_top_k=mc.num_experts_per_tok,
         )
 
-        # Apply Hungarian permutations + merge MoE & Attn LoRA directly into weights (0 runtime overhead!)
-        lora_rank = float(delta_ckpt["lora_rank"])
-        lora_alpha = float(delta_ckpt.get("lora_alpha", 2.0 * lora_rank))
-        lora_scale = lora_alpha / lora_rank
-        attn_loras = delta_ckpt.get("attn_o_loras_l2_23") or []
-        attn_scale = 2.0  # alpha = 2 * rank in retrofit_granite_v2.py
-        with torch.no_grad():
-            for i, layer in enumerate(hf_model.model.layers[2:]):
-                p = torch.tensor(delta_ckpt["perms"][i], dtype=torch.long)
-                moe = layer.block_sparse_moe
-                moe.experts.gate_up_proj.data.copy_(moe.experts.gate_up_proj.data[p])
-                moe.experts.down_proj.data.copy_(moe.experts.down_proj.data[p])
-                ld = delta_ckpt["layers_l2_23"][i]
-                moe.router.weight.data.copy_(ld["router_weight"].to(moe.router.weight.dtype))
-                # Merge per-expert LoRA: W += (B @ A) * scale
-                gu_delta = torch.bmm(ld["gu_B"].float(), ld["gu_A"].float()) * lora_scale
-                dn_delta = torch.bmm(ld["dn_B"].float(), ld["dn_A"].float()) * lora_scale
-                moe.experts.gate_up_proj.data.add_(gu_delta.to(moe.experts.gate_up_proj.dtype))
-                moe.experts.down_proj.data.add_(dn_delta.to(moe.experts.down_proj.dtype))
-                if i < len(attn_loras):
-                    al = attn_loras[i]
-                    o_delta = (al["B"].float() @ al["A"].float()) * attn_scale
-                    layer.self_attn.o_proj.weight.data.add_(o_delta.to(layer.self_attn.o_proj.weight.dtype))
+        # Apply Hungarian permutations (and LoRA only for v1/v2; v3 experts stay 100% FROZEN!)
+        self._v3_router_meta = []
+        if self.is_v3:
+            with torch.no_grad():
+                for i, layer in enumerate(hf_model.model.layers[self.res_start : self.res_end]):
+                    p = torch.tensor(delta_ckpt["perms"][i], dtype=torch.long)
+                    moe = layer.block_sparse_moe
+                    moe.experts.gate_up_proj.data.copy_(moe.experts.gate_up_proj.data[p])
+                    moe.experts.down_proj.data.copy_(moe.experts.down_proj.data[p])
+                    orig_w = moe.router.weight.data[p].float().clone()
+                    ld = delta_ckpt["layers_l3_22"][i]
+                    delta_w = orig_w + ld["router_delta"].float()
+                    tau = float(torch.exp(ld["log_temp"].float()).clamp(0.5, 2.0).item())
+                    gain = float(ld["out_gain"].float().clamp(0.7, 1.4).item())
+                    moe.router.weight.data.copy_(orig_w.to(moe.router.weight.dtype))
+                    self._v3_router_meta.append((orig_w.to(device), delta_w.to(device), tau, gain))
+        else:
+            lora_rank = float(delta_ckpt["lora_rank"])
+            lora_alpha = float(delta_ckpt.get("lora_alpha", 2.0 * lora_rank))
+            lora_scale = lora_alpha / lora_rank
+            attn_loras = delta_ckpt.get("attn_o_loras_l2_23") or []
+            attn_scale = 2.0  # alpha = 2 * rank in retrofit_granite_v2.py
+            with torch.no_grad():
+                for i, layer in enumerate(hf_model.model.layers[2:]):
+                    p = torch.tensor(delta_ckpt["perms"][i], dtype=torch.long)
+                    moe = layer.block_sparse_moe
+                    moe.experts.gate_up_proj.data.copy_(moe.experts.gate_up_proj.data[p])
+                    moe.experts.down_proj.data.copy_(moe.experts.down_proj.data[p])
+                    ld = delta_ckpt["layers_l2_23"][i]
+                    moe.router.weight.data.copy_(ld["router_weight"].to(moe.router.weight.dtype))
+                    # Merge per-expert LoRA: W += (B @ A) * scale
+                    gu_delta = torch.bmm(ld["gu_B"].float(), ld["gu_A"].float()) * lora_scale
+                    dn_delta = torch.bmm(ld["dn_B"].float(), ld["dn_A"].float()) * lora_scale
+                    moe.experts.gate_up_proj.data.add_(gu_delta.to(moe.experts.gate_up_proj.dtype))
+                    moe.experts.down_proj.data.add_(dn_delta.to(moe.experts.down_proj.dtype))
+                    if i < len(attn_loras):
+                        al = attn_loras[i]
+                        o_delta = (al["B"].float() @ al["A"].float()) * attn_scale
+                        layer.self_attn.o_proj.weight.data.add_(o_delta.to(layer.self_attn.o_proj.weight.dtype))
 
         self.hf_model = self.hf_model.to(device=device, dtype=model_dtype)
         self.hf_model.eval()
@@ -1104,7 +1124,7 @@ class GraniteDoubleRouterInferenceAdapter(nn.Module):
                     h, lens, top_m=self.top_m, allowed_columns=self._ctx["allowed"]
                 )
                 col_mask = torch.zeros((B, E), dtype=torch.bool, device=h.device).scatter_(1, top_cols, True)
-                col_scale = torch.zeros((B, E), dtype=torch.float32, device=h.device).scatter_(1, top_cols, coarse_scales.float())
+                col_scale = None if self.is_v3 else torch.zeros((B, E), dtype=torch.float32, device=h.device).scatter_(1, top_cols, coarse_scales.float())
                 self._ctx["col_mask"] = col_mask
                 self._ctx["col_scale"] = col_scale
                 self._ctx["coarse_idx"] = top_cols
@@ -1141,7 +1161,7 @@ class GraniteDoubleRouterInferenceAdapter(nn.Module):
                         n_new = len(new_set - old_set)
                         if n_new > 0:
                             col_mask = torch.zeros((1, E), dtype=torch.bool, device=h.device).scatter_(1, cand_cols, True)
-                            col_scale = torch.zeros((1, E), dtype=torch.float32, device=h.device).scatter_(1, cand_cols, cand_scales.float())
+                            col_scale = None if self.is_v3 else torch.zeros((1, E), dtype=torch.float32, device=h.device).scatter_(1, cand_cols, cand_scales.float())
                             self._ctx["col_mask"] = col_mask
                             self._ctx["col_scale"] = col_scale
                             self._ctx["coarse_idx"] = cand_cols
@@ -1151,35 +1171,56 @@ class GraniteDoubleRouterInferenceAdapter(nn.Module):
                             self._ctx["last_swap_step"] = g_step
                             self._ctx["just_swapped"] = True
 
-        self.hf_model.model.layers[1].register_forward_hook(l1_hook)
+        self.hf_model.model.layers[self.res_start - 1].register_forward_hook(l1_hook)
 
-        # Wrap Layers 2..23 Fine Routers to restrict & scale inside locked M columns
-        for layer in self.hf_model.model.layers[2:]:
+        # Wrap routed Fine Routers to restrict & scale inside locked M columns
+        for slot, layer in enumerate(self.hf_model.model.layers[self.res_start : self.res_end]):
             r = layer.block_sparse_moe.router
-            def make_fwd(r_mod):
-                def custom_fwd(hidden_states):
-                    logits = F.linear(hidden_states, r_mod.weight).float()
-                    cm = self._ctx["col_mask"]
-                    cs = self._ctx["col_scale"]
-                    if cm is not None:
+            if self.is_v3:
+                orig_w, delta_w, tau, gain = self._v3_router_meta[slot]
+                def make_v3_fwd(r_mod, ow, dw, t_val, g_val):
+                    def custom_fwd(hidden_states):
+                        cm = self._ctx["col_mask"]
+                        if cm is None or (self.top_m >= r_mod.num_experts and self._ctx["allowed"] is None):
+                            logits = F.linear(hidden_states.float(), ow)
+                            top_k_logits, top_k_index = logits.topk(r_mod.top_k, dim=-1)
+                            top_k_weights = torch.softmax(top_k_logits, dim=-1)
+                            return logits, top_k_weights.type_as(hidden_states), top_k_index
+                        logits = F.linear(hidden_states.float(), dw)
                         B = cm.size(0)
                         T = hidden_states.size(0) // B
                         m = cm.unsqueeze(1).expand(B, T, r_mod.num_experts).reshape(B * T, r_mod.num_experts)
                         logits = logits.masked_fill(~m, -1e9)
-                    top_k_logits, top_k_index = logits.topk(r_mod.top_k, dim=-1)
-                    top_k_weights = torch.softmax(top_k_logits, dim=-1)
-                    if cs is not None:
-                        B = cs.size(0)
-                        T = hidden_states.size(0) // B
-                        sc = cs.unsqueeze(1).expand(B, T, r_mod.num_experts).reshape(B * T, r_mod.num_experts)
-                        top_k_weights = top_k_weights * sc.gather(1, top_k_index)
-                    return logits, top_k_weights.type_as(hidden_states), top_k_index
-                return custom_fwd
-            r.forward = make_fwd(r)
+                        top_k_logits, top_k_index = logits.topk(r_mod.top_k, dim=-1)
+                        top_k_weights = torch.softmax(top_k_logits / t_val, dim=-1) * g_val
+                        return logits, top_k_weights.type_as(hidden_states), top_k_index
+                    return custom_fwd
+                r.forward = make_v3_fwd(r, orig_w, delta_w, tau, gain)
+            else:
+                def make_fwd(r_mod):
+                    def custom_fwd(hidden_states):
+                        logits = F.linear(hidden_states, r_mod.weight).float()
+                        cm = self._ctx["col_mask"]
+                        cs = self._ctx["col_scale"]
+                        if cm is not None:
+                            B = cm.size(0)
+                            T = hidden_states.size(0) // B
+                            m = cm.unsqueeze(1).expand(B, T, r_mod.num_experts).reshape(B * T, r_mod.num_experts)
+                            logits = logits.masked_fill(~m, -1e9)
+                        top_k_logits, top_k_index = logits.topk(r_mod.top_k, dim=-1)
+                        top_k_weights = torch.softmax(top_k_logits, dim=-1)
+                        if cs is not None:
+                            B = cs.size(0)
+                            T = hidden_states.size(0) // B
+                            sc = cs.unsqueeze(1).expand(B, T, r_mod.num_experts).reshape(B * T, r_mod.num_experts)
+                            top_k_weights = top_k_weights * sc.gather(1, top_k_index)
+                        return logits, top_k_weights.type_as(hidden_states), top_k_index
+                    return custom_fwd
+                r.forward = make_fwd(r)
 
     @torch.no_grad()
     def route_only(self, idx: torch.Tensor, prefix_lens: torch.Tensor):
-        # Fast prefix pass through Embeddings + Layers 0..1 ONLY (~0.2s for all 36 probes!)
+        # Fast prefix pass through Embeddings + resident prefix layers ONLY (~0.2s for all 36 probes!)
         m = self.hf_model.model
         h = m.embed_tokens(idx) * getattr(m, "embedding_multiplier", 1.0)
         pos_ids = torch.arange(idx.size(1), device=idx.device).unsqueeze(0)
@@ -1188,7 +1229,7 @@ class GraniteDoubleRouterInferenceAdapter(nn.Module):
         T = idx.size(1)
         causal = torch.triu(torch.full((T, T), float("-inf"), device=h.device, dtype=h.dtype), diagonal=1).unsqueeze(0).unsqueeze(0)
         self._ctx["mode"] = "idle"
-        for l_idx in (0, 1):
+        for l_idx in range(self.res_start):
             out = m.layers[l_idx](h, attention_mask=causal, position_embeddings=pos_emb)
             h = out[0] if isinstance(out, tuple) else out
         return self.coarse_router.route(h, prefix_lens, top_m=self.top_m)
@@ -1227,9 +1268,9 @@ class GraniteDoubleRouterInferenceAdapter(nn.Module):
         total = sum(p.numel() for p in self.hf_model.parameters()) + sum(p.numel() for p in self.coarse_router.parameters())
         m_load = loaded_m if loaded_m is not None else self.top_m
         # Expert params in Layers 2..23 (22 layers * 32 experts * (2*512*1024 + 1024*512))
-        per_col = 22 * (2 * self.cfg.d_ff_expert * self.cfg.d_model + self.cfg.d_model * self.cfg.d_ff_expert)
-        all_l2_23_exp = per_col * self.cfg.num_experts
-        core = total - all_l2_23_exp
+        per_col = self.n_routed_layers * (2 * self.cfg.d_ff_expert * self.cfg.d_model + self.cfg.d_model * self.cfg.d_ff_expert)
+        all_routed_exp = per_col * self.cfg.num_experts
+        core = total - all_routed_exp
         working = core + per_col * m_load
         # Active per token: embed/attn + K/E of all 24 MoE layers (~400M)
         all_24_exp = 24 * self.cfg.num_experts * (3 * self.cfg.d_ff_expert * self.cfg.d_model)
@@ -1258,7 +1299,7 @@ def load_engine(ckpt_path: Path, tokenizer_path: Optional[str], device_arg: str,
     t0 = time.perf_counter()
     raw = torch.load(ckpt_path, map_location="cpu", weights_only=False)
 
-    if isinstance(raw, dict) and (raw.get("granite_retrofit") or raw.get("granite_retrofit_v2")):
+    if isinstance(raw, dict) and (raw.get("granite_retrofit") or raw.get("granite_retrofit_v2") or raw.get("granite_retrofit_v3")):
         from transformers import AutoModelForCausalLM, AutoTokenizer
         base_id = raw["base_model_id"]
         hf_tok = AutoTokenizer.from_pretrained(base_id, local_files_only=True)
@@ -1542,9 +1583,13 @@ def print_banner(eng: dict, ckpt_path: Path, use_color: bool):
     total_p, res_p, act_p = eng["model"].param_stats()
     if eng.get("is_granite"):
         n_pin = len(getattr(eng["model"], "pinned_cols", []))
-        tag_r = f"v2 KL+CE ({n_pin} pinned) {eng['step']} steps" if n_pin else f"PURE-KL retrofit {eng['step']} steps"
+        if getattr(eng["model"], "is_v3", False):
+            tag_r = f"v3 Router-Only (frozen experts, {n_pin} pinned) {eng['step']} steps"
+            mode_lbl = f"Granite-3.1-1B-A400M DoubleRouter (L{eng['model'].res_start}..{eng['model'].res_end-1} M={cfg.coarse_top_m}/{cfg.num_experts})"
+        else:
+            tag_r = f"v2 KL+CE ({n_pin} pinned) {eng['step']} steps" if n_pin else f"PURE-KL retrofit {eng['step']} steps"
+            mode_lbl = f"Granite-3.1-1B-A400M DoubleRouter (L2..23 M={cfg.coarse_top_m}/{cfg.num_experts})"
         step_str = tag_r if eng["step"] else "retrofit"
-        mode_lbl = f"Granite-3.1-1B-A400M DoubleRouter (L2..23 M={cfg.coarse_top_m}/{cfg.num_experts})"
     elif eng.get("is_sft"):
         step_str = f"SFT step {eng['step']}"
         mode_lbl = "Chat SFT (auto-wrapped User->Assistant)"
